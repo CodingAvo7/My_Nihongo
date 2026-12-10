@@ -1,4 +1,13 @@
 {
-  "regions": ["sin1"],
-  "functions": { "api/ai.js": { "maxDuration": 60 } }
+  "regions": [
+    "sin1"
+  ],
+  "functions": {
+    "api/ai.js": {
+      "maxDuration": 60
+    },
+    "api/tts.js": {
+      "maxDuration": 30
+    }
+  }
 }

@@ -32,4 +32,6 @@ Same approach as Wasurenai: every fixed Japanese line can ship as an MP3 in `aud
 2. Actions → **Make audio (ElevenLabs)** → Run workflow with a Japanese voice ID (optional second voice for the other speaker; type `kaiwa` in "only" to voice just the dialogues first).
 3. The workflow commits the clips and updates the clip list in `index.html`.
 
+For text that has no recorded clip (Hachi's rewritten errands, Remix lines, model answers), `api/tts.js` voices it on the fly with the same voice — add `ELEVENLABS_API_KEY` to the Vercel project too.
+
 `node tools/texts.mjs` lists every line and how many characters still need voicing.

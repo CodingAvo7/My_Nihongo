@@ -132,17 +132,38 @@ function pickVoice() { try { const vs = speechSynthesis.getVoices(); jaVoice = v
 try { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; } catch (e) {}
 const fnv = s => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(s)) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
 const sayText = t => String(t || '').replace(/[～〜]/g, '').replace(/[\s　]+/g, '').trim();
-function stopAudio() { try { speechSynthesis.cancel(); } catch (e) {} if (aEl) { aEl.onended = null; aEl.onerror = null; aEl.pause(); } }
+function stopAudio() { sayTok++; try { speechSynthesis.cancel(); } catch (e) {} if (aEl) { aEl.onended = null; aEl.onerror = null; aEl.pause(); } }
 function deviceSay(t, onend) {
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice; u.rate = S.settings.slow ? .72 : .92; if (onend) { u.onend = onend; u.onerror = onend; } speechSynthesis.speak(u); }
   catch (e) { onend && onend(); }
 }
+const CLOUD = new Map();   // text -> object URL of a voiced clip from /api/tts
+let ttsOff = false;       // set when the server has no ElevenLabs key
+function playUrl(url, t, onend) {
+  if (!aEl) aEl = new Audio();
+  aEl.src = url; aEl.playbackRate = S.settings.slow ? .8 : 1;
+  aEl.onended = () => onend && onend(); aEl.onerror = () => deviceSay(t, onend);
+  aEl.play().catch(() => deviceSay(t, onend));
+}
+let sayTok = 0;
 function say(t, onend) {
   t = sayText(t); if (!t) { onend && onend(); return; }
-  const h = fnv(t); stopAudio();
-  if (AUD.has(h)) { if (!aEl) aEl = new Audio(); aEl.src = 'audio/' + h + '.mp3?v=' + AUDV; aEl.playbackRate = S.settings.slow ? .8 : 1; aEl.onended = () => onend && onend(); aEl.onerror = () => deviceSay(t, onend); aEl.play().catch(() => deviceSay(t, onend)); return; }
-  deviceSay(t, onend);
+  stopAudio(); const h = fnv(t), tok = ++sayTok;
+  if (AUD.has(h)) return playUrl('audio/' + h + '.mp3?v=' + AUDV, t, onend);
+  if (CLOUD.has(t)) return playUrl(CLOUD.get(t), t, onend);
+  if (ttsOff || !/[\u3040-\u30ff\u3400-\u9fff]/.test(t)) return deviceSay(t, onend);
+  fetch('/api/tts', { method: 'POST', headers: { 'content-type': 'application/json', 'x-passcode': S.settings.pass || '' }, body: JSON.stringify({ text: t }) })
+    .then(r => { if (r.status === 501) ttsOff = true; if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(b => { const u = URL.createObjectURL(b); CLOUD.set(t, u); if (tok === sayTok) playUrl(u, t, onend); })
+    .catch(() => { if (tok === sayTok) deviceSay(t, onend); });
 }
+// iPhone: unlock the audio element on the first tap so clips can play after a short wait.
+document.addEventListener('touchstart', function unlock() {
+  if (!aEl) aEl = new Audio();
+  aEl.src = 'data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqq';
+  aEl.play().catch(() => {});
+  document.removeEventListener('touchstart', unlock);
+}, { once: true, passive: true });
 window.sayIt = el => say(el.dataset.say);
 
 // ---------- speech input
@@ -270,7 +291,7 @@ function openLesson(n, step) {
   if (step === 'A') { startRun(L, L.kaiwa, defaultRole(L), 'A'); }
   if (step === 'B') { startB(L); }
   go('lesson', { n, step });
-  if (step === 'A') autoPlay();
+  if (step === 'A') playAll(0);
 }
 function defaultRole(L) {
   const sp = [...new Set(L.kaiwa.map(l => l.s).filter(Boolean))];
@@ -318,7 +339,7 @@ function overview(L) {
 
 // ---------- dialogue runner (A and C)
 function startRun(L, lines, role, kind, extra) {
-  RUN = Object.assign({ n: L.n, lines: lines.map(l => ({ s: l.s, t: l.t })), role, kind, i: 0, heard: '', shown: false, score: null, results: [] }, extra || {});
+  RUN = Object.assign({ n: L.n, lines: lines.map(l => ({ s: l.s, t: l.t })), role, kind, i: 0, heard: '', shown: false, score: null, results: [], mode: kind === 'A' ? 'listen' : 'play', pi: -1, playing: false }, extra || {});
 }
 function hintFor(t) {
   const d = S.settings.diff;
@@ -331,8 +352,17 @@ function viewRun(L) {
   const speakers = [...new Set(R.lines.map(l => l.s).filter(Boolean))];
   const head = R.kind === 'A'
     ? `<div class="pad"><div class="card" style="overflow:hidden;position:relative"><div style="background:var(--pink)">${SCAL('#FFFFFF')}</div><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation scene" style="max-height:190px;object-fit:contain;border-radius:0"><div style="padding:9px 14px;background:var(--pink)" class="between"><div style="font-weight:900;font-size:15px">${esc(L.kaiwaTitle)}</div><div style="font-size:12px;font-weight:700;color:var(--rosed)">${tr('You are', 'Bạn là')} ${esc(R.role)}</div></div><div style="position:absolute;top:14px;right:10px">${ST.furin(24)}</div></div>
-      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><span style="font-size:12px;color:var(--mut);font-weight:700">${tr('Play as', 'Vai')}</span>${speakers.map(s => `<button class="chip ${s === R.role ? 'on' : ''}" onclick="RUN.role='${esc(s)}';RUN.i=0;RUN.shown=false;RUN.heard='';RUN.results=[];render();autoPlay()">${esc(s)}</button>`).join('')}</div></div>`
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><button class="chip mint" onclick="RUN.mode='listen';RUN.pi=-1;render()">🎧 ${tr('Listen', 'Nghe')}</button><span style="font-size:12px;color:var(--mut);font-weight:700">${tr('Play as', 'Vai')}</span>${speakers.map(s => `<button class="chip ${s === R.role ? 'on' : ''}" onclick="RUN.role='${esc(s)}';RUN.i=0;RUN.shown=false;RUN.heard='';RUN.results=[];render();autoPlay()">${esc(s)}</button>`).join('')}</div></div>`
     : `<div class="pad"><div class="card" style="padding:12px 14px;background:var(--mintt)"><div class="row">${ST.torii(26)}<div style="font-weight:900">${esc(R.title || 'Errand')}</div></div><div style="font-size:13px;margin-top:6px;color:var(--mintd)">Today's details: <b>${esc(R.sub)}</b>${R.offline ? '<br><span style="color:var(--rosed)">Hachi couldn’t rewrite it, so this is the book version — swap the details in yourself as you speak.</span>' : ''}</div></div></div>`;
+  if (R.mode === 'listen') {
+    const lines = R.lines.map((l, k) => `<div class="msg ${l.s === R.role ? 'me' : ''}" id="ln${k}">${l.s === R.role ? '' : avatar(l.s)}<div class="bubble" style="${k === R.pi ? 'box-shadow:0 0 0 3px var(--rose);' : ''}" onclick="RUN.playing=false;RUN.pi=${k};say(RUN.lines[${k}].t);render()">${l.s ? `<div style="font-size:11px;font-weight:800;color:var(--rosed)">${esc(l.s)}</div>` : ''}${jt(l.t)}</div></div>`).join('');
+    return `${head}<div class="pad" style="margin-top:12px">${lines}
+      <div class="row" style="justify-content:center;gap:10px;margin-top:14px;flex-wrap:wrap">
+        ${R.playing ? `<button class="btn ghost" onclick="RUN.playing=false;stopAudio();render()">⏸ ${tr('Pause', 'Dừng')}</button>` : `<button class="btn ghost" onclick="playAll(RUN.pi >= 0 && RUN.pi < RUN.lines.length - 1 ? RUN.pi : 0)">▶ ${tr('Listen to it all', 'Nghe cả bài')}</button>`}
+        <button class="btn" onclick="RUN.playing=false;stopAudio();RUN.mode='play';RUN.i=0;RUN.results=[];render();autoPlay()">${tr('Role-play', 'Nhập vai')} →</button>
+      </div>
+      <div style="font-size:12px;color:var(--mut);text-align:center;margin-top:8px">${tr('Tap any line to hear it again.', 'Chạm vào câu bất kỳ để nghe lại.')}</div></div>`;
+  }
   let chat = '';
   for (let k = 0; k < Math.min(R.i, R.lines.length); k++) {
     const l = R.lines[k], mine = l.s === R.role;
@@ -364,11 +394,23 @@ function viewRun(L) {
   }
   return `${head}<div class="pad" style="margin-top:12px">${chat}${cur}</div>`;
 }
+function playAll(i) {
+  const R = RUN; if (!R) return;
+  R.playing = true; const n = R.n;
+  const step = k => {
+    if (RUN !== R || !R.playing || V.name !== 'lesson' || V.step !== 'A' || V.n !== n) return;
+    if (k >= R.lines.length) { R.playing = false; R.pi = -1; render(); return; }
+    R.pi = k; render();
+    const el = document.getElementById('ln' + k); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    say(R.lines[k].t, () => setTimeout(() => step(k + 1), 350));
+  };
+  step(i);
+}
 function runNext() {
   const R = RUN; R.i++; R.heard = ''; R.shown = false; R.score = null;
   if (R.i >= R.lines.length) finishRun(); render(); autoPlay();
 }
-function autoPlay() { const R = RUN; if (R && R.i < R.lines.length && R.lines[R.i].s !== R.role) say(R.lines[R.i].t); }
+function autoPlay() { const R = RUN; if (R && R.mode !== 'listen' && R.i < R.lines.length && R.lines[R.i].s !== R.role) say(R.lines[R.i].t); }
 function runListen(btn) {
   btn.classList.add('rec');
   listen((t, fin) => { RUN.heard = t; if (fin) { RUN.score = sim(t, RUN.lines[RUN.i].t); RUN.shown = true; } render(); });
