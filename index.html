@@ -112,6 +112,8 @@ textarea.inp{resize:none;line-height:1.5}
 .asksheet{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:480px;max-height:58vh;display:flex;flex-direction:column;background:var(--bg);border-radius:22px 22px 0 0;box-shadow:0 -8px 24px rgba(59,46,58,.22);padding:14px 16px calc(14px + env(safe-area-inset-bottom));z-index:45}
 .askmsgs{overflow:auto;flex:1;min-height:60px}
 .asksheet .inp{min-height:44px}
+.bubble.lb{transition:box-shadow .25s ease,background-color .25s ease}
+.bubble.lb.cur{box-shadow:0 0 0 3px var(--rose),0 4px 14px rgba(224,107,143,.25)}
 .lbl{font-size:12px;font-weight:900;color:var(--mut);margin:14px 0 6px;letter-spacing:.03em}
 .picimg{width:100%;display:block;background:#fff;border-radius:16px}
 .kana{font-size:13px;color:var(--mut)}

@@ -19,6 +19,10 @@ on:
         description: Leave empty for everything, or type kaiwa for the dialogues only
         required: false
         default: ''
+      redo:
+        description: Re-record clips that already exist (to fix misread kanji) — leave empty, or type kaiwa or all
+        required: false
+        default: ''
       model_id:
         description: ElevenLabs model
         required: false
@@ -35,8 +39,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: List lines
-        run: node tools/texts.mjs
+        run: |
+          node tools/texts.mjs
+          pip install -q fugashi unidic-lite
+          python3 tools/readings.py
       - name: Generate clips
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
@@ -44,12 +54,13 @@ jobs:
           VOICE_ID_B: ${{ inputs.voice_id_b }}
           SPEED: ${{ inputs.speed }}
           ONLY: ${{ inputs.only }}
+          REDO: ${{ inputs.redo }}
           MODEL_ID: ${{ inputs.model_id }}
         run: node tools/eleven.mjs
       - name: Commit
         run: |
           git config user.name "Claude"
           git config user.email "noreply@anthropic.com"
-          git add -A audio index.html tools/audio-texts.json tools/audio-voice.json
+          git add -A audio index.html tools/audio-texts.json tools/audio-voice.json tools/readings.json
           git diff --cached --quiet || git commit -m "Audio: ElevenLabs (voice ${{ inputs.voice_id }}, speed ${{ inputs.speed }})"
           git pull --rebase origin main && git push

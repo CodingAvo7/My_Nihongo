@@ -361,10 +361,9 @@ function viewRun(L) {
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><button class="chip mint" onclick="RUN.mode='listen';RUN.pi=-1;render()">🎧 ${tr('Listen', 'Nghe')}</button><span style="font-size:12px;color:var(--mut);font-weight:700">${tr('Play as', 'Vai')}</span>${speakers.map(s => `<button class="chip ${s === R.role ? 'on' : ''}" onclick="RUN.role='${esc(s)}';RUN.i=0;RUN.shown=false;RUN.heard='';RUN.results=[];render();autoPlay()">${esc(s)}</button>`).join('')}</div></div>`
     : `<div class="pad"><div class="card" style="padding:12px 14px;background:var(--mintt)"><div class="row">${ST.torii(26)}<div style="font-weight:900">${esc(R.title || 'Errand')}</div></div><div style="font-size:13px;margin-top:6px;color:var(--mintd)">Today's details: <b>${esc(R.sub)}</b>${R.offline ? '<br><span style="color:var(--rosed)">Hachi couldn’t rewrite it, so this is the book version — swap the details in yourself as you speak.</span>' : ''}</div></div></div>`;
   if (R.mode === 'listen') {
-    const lines = R.lines.map((l, k) => `<div class="msg ${l.s === R.role ? 'me' : ''}" id="ln${k}">${l.s === R.role ? '' : avatar(l.s)}<div class="bubble" style="${k === R.pi ? 'box-shadow:0 0 0 3px var(--rose);' : ''}" onclick="RUN.playing=false;RUN.pi=${k};say(RUN.lines[${k}].t);render()">${l.s ? `<div style="font-size:11px;font-weight:800;color:var(--rosed)">${esc(l.s)}</div>` : ''}${jt(l.t)}</div></div>`).join('');
+    const lines = R.lines.map((l, k) => `<div class="msg ${l.s === R.role ? 'me' : ''}" id="ln${k}">${l.s === R.role ? '' : avatar(l.s)}<div class="bubble lb${k === R.pi ? ' cur' : ''}" onclick="playOne(${k})">${l.s ? `<div style="font-size:11px;font-weight:800;color:var(--rosed)">${esc(l.s)}</div>` : ''}${jt(l.t)}</div></div>`).join('');
     return `${head}<div class="pad" style="margin-top:12px">${lines}
-      <div class="row" style="justify-content:center;gap:10px;margin-top:14px;flex-wrap:wrap">
-        ${R.playing ? `<button class="btn ghost" onclick="RUN.playing=false;stopAudio();render()">⏸ ${tr('Pause', 'Dừng')}</button>` : `<button class="btn ghost" onclick="playAll(RUN.pi >= 0 && RUN.pi < RUN.lines.length - 1 ? RUN.pi : 0)">▶ ${tr('Listen to it all', 'Nghe cả bài')}</button>`}
+      <div class="row" style="justify-content:center;gap:10px;margin-top:14px;flex-wrap:wrap"><span id="lctl">${listenBtn()}</span>
         <button class="btn" onclick="RUN.playing=false;stopAudio();RUN.mode='play';RUN.i=0;RUN.results=[];render();autoPlay()">${tr('Role-play', 'Nhập vai')} →</button>
       </div>
       <div style="font-size:12px;color:var(--mut);text-align:center;margin-top:8px">${tr('Tap any line to hear it again.', 'Chạm vào câu bất kỳ để nghe lại.')}</div></div>`;
@@ -400,16 +399,32 @@ function viewRun(L) {
   }
   return `${head}<div class="pad" style="margin-top:12px">${chat}${cur}</div>`;
 }
+// Listen mode updates only the highlight and the button — no re-render, so nothing flashes or jumps.
+function listenBtn() {
+  const R = RUN; if (!R) return '';
+  return R.playing ? `<button class="btn ghost" onclick="RUN.playing=false;stopAudio();listenUI()">⏸ ${tr('Pause', 'Dừng')}</button>`
+    : `<button class="btn ghost" onclick="playAll(RUN.pi >= 0 && RUN.pi < RUN.lines.length - 1 ? RUN.pi : 0)">▶ ${tr('Listen to it all', 'Nghe cả bài')}</button>`;
+}
+function listenUI(scroll) {
+  const R = RUN; if (!R) return;
+  document.querySelectorAll('.bubble.lb').forEach((b, k) => b.classList.toggle('cur', k === R.pi));
+  const c = $('#lctl'); if (c) c.innerHTML = listenBtn();
+  if (scroll && R.pi >= 0) {
+    const el = document.getElementById('ln' + R.pi);
+    if (el) { const r = el.getBoundingClientRect(), bottom = window.innerHeight - 100; if (r.top < 70 || r.bottom > bottom) window.scrollBy({ top: r.top - window.innerHeight * 0.35, behavior: 'smooth' }); }
+  }
+}
+function playOne(k) { const R = RUN; R.playing = false; R.pi = k; listenUI(); say(R.lines[k].t); }
 function playAll(i) {
   const R = RUN; if (!R) return;
   R.playing = true; const n = R.n;
   const step = k => {
     if (RUN !== R || !R.playing || V.name !== 'lesson' || V.step !== 'A' || V.n !== n) return;
-    if (k >= R.lines.length) { R.playing = false; R.pi = -1; render(); return; }
-    R.pi = k; render();
-    const el = document.getElementById('ln' + k); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (k >= R.lines.length) { R.playing = false; R.pi = -1; listenUI(); return; }
+    R.pi = k; listenUI(true);
     say(R.lines[k].t, () => setTimeout(() => step(k + 1), 350));
   };
+  if (!$('#lctl')) render();
   step(i);
 }
 function runNext() {

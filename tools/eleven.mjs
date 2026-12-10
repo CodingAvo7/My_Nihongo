@@ -10,17 +10,18 @@ const MODEL = process.env.MODEL_ID || 'eleven_multilingual_v2';
 const SPEED = Number(process.env.SPEED || 0.9);
 const LANG = process.env.LANGUAGE_CODE || '';
 const ONLY = process.env.ONLY || '';               // "kaiwa" = only the dialogue lines
+const REDO_SOME = process.env.REDO || '';          // "kaiwa" or "all": re-record clips that already exist
+// Kanji words spelled in kana (tools/readings.py) so ElevenLabs can't misread them (水 → みず)
+let READ = {}; try { READ = JSON.parse(fs.readFileSync('tools/readings.json', 'utf8')); } catch (e) {}
 if (!KEY) throw new Error('Missing ELEVENLABS_API_KEY');
 if (!VOICE) throw new Error('Missing VOICE_ID');
 
 // Same FNV-1a hash the app uses to find a clip for a piece of text.
 const fnv = t => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(t)) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
 let items = JSON.parse(fs.readFileSync('tools/audio-texts.json', 'utf8'));
-if (ONLY === 'kaiwa') {
-  const window = {}; new Function('window', fs.readFileSync('lessons.js', 'utf8'))(window);
-  const k = new Set(window.LESSONS.flatMap(p => p.kaiwa.map(l => l.t.replace(/[\s　]+/g, ''))));
-  items = items.filter(([t]) => k.has(t));
-}
+const window = {}; new Function('window', fs.readFileSync('lessons.js', 'utf8'))(window);
+const KAIWA = new Set(window.LESSONS.flatMap(p => p.kaiwa.map(l => l.t.replace(/[\s　]+/g, ''))));
+if (ONLY === 'kaiwa') items = items.filter(([t]) => KAIWA.has(t));
 fs.mkdirSync('audio', { recursive: true });
 // Changing the voice, speed or model re-records every clip; otherwise only new lines are voiced.
 const CFG = JSON.stringify({ VOICE, VOICE_B, SPEED, MODEL });
@@ -31,7 +32,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function tts(text, voice) {
   // A lone word is easier to say clearly with a full stop after it.
-  const say = /[。！？!?.、」』…]$/.test(text) ? text : text + '。';
+  const read = READ[text] || text;
+  const say = /[。！？!?.、」』…]$/.test(read) ? read : read + '。';
   for (let attempt = 1; attempt <= 5; attempt++) {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_64`, {
       method: 'POST',
@@ -51,7 +53,8 @@ async function worker(once) {
   while (i < items.length) {
     const [t, v] = items[i++], h = fnv(t);
     // Only voice new lines: existing clips are kept (set FORCE_ALL=1 to redo everything).
-    if (REDO || !fs.existsSync(`audio/${h}.mp3`)) { fs.writeFileSync(`audio/${h}.mp3`, await tts(t, v === 'b' ? VOICE_B : VOICE)); made++; }
+    const again = REDO || REDO_SOME === 'all' || (REDO_SOME === 'kaiwa' && KAIWA.has(t));
+    if (again || !fs.existsSync(`audio/${h}.mp3`)) { fs.writeFileSync(`audio/${h}.mp3`, await tts(t, v === 'b' ? VOICE_B : VOICE)); made++; }
     if (i % 25 === 0) console.log(`${i}/${items.length}`);
     if (once) return;
   }
