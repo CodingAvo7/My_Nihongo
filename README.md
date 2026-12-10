@@ -23,6 +23,8 @@ Around that:
 The book illustrations are for personal study only; replace them before any public release.
 
 ## Vercel
+Talk with Hachi → Live call uses the OpenAI Realtime API (`api/realtime.js` mints a short-lived key; the phone connects over WebRTC). It needs `OPENAI_API_KEY`; optional `OPENAI_REALTIME_MODEL` (default gpt-realtime-2.1, falls back to gpt-realtime), `OPENAI_REALTIME_VOICE` (default marin). Calls end automatically after 15 minutes. Written tips under your lines come from Claude.
+
 Environment variables: `ANTHROPIC_API_KEY` (required for the AI features) and `APP_PASSCODE` (recommended; enter the same passcode in the app's Settings).
 
 ## Audio (ElevenLabs)

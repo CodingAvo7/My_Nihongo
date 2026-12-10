@@ -73,6 +73,14 @@ ${items.map((x, i) => i + 1 + '. ' + x).join('\n')}`;
 Reply with JSON only: {"vi": "short Vietnamese meaning (a few words)", "en": "short English meaning", "note": "one short note in Vietnamese: how it relates to the Hán Việt word in Vietnamese (same / similar / different meaning) and a usage tip"}`;
         return res.json(parseJson(await ask(q, 400)));
       }
+      case "tip": {
+        const q = `A Japanese learner (around N4-N3, native Vietnamese) said this out loud in a live conversation (speech-to-text, so ignore small transcription slips): "${clip(b.said, 300)}"
+Recent conversation:
+${clip(b.context, 1500)}
+${b.grammar ? "Target grammar today: " + clip(b.grammar, 400) : ""}
+If her line has a real mistake or there is a clearly more natural way to say it, give ONE short tip in ${lang}: the better Japanese, then a few words on why${b.lang === "vi" ? " (use a Hán Việt link if it helps)" : ""}. If it was fine, return an empty tip. Reply with JSON only: {"tip": "..."}`;
+        return res.json(parseJson(await ask(q, 300)));
+      }
       case "talk": {
         const topics = { lesson: `today's Minna no Nihongo lesson ${clip(b.lesson, 4)} (${clip(b.title, 120)}), steering her to use: ${clip(b.grammar, 400)}`, day: "her day today", family: "her family and weekend plans", work: "her work and life in Singapore" };
         const sys = `You are Hachi, a cheerful shiba-inu Japanese conversation partner for Hoàng Anh, a Vietnamese woman living in Singapore with her husband and young daughter, around N4 heading to N3. ${lv}

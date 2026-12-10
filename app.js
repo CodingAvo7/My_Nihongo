@@ -229,6 +229,7 @@ function render() {
   ab.className = 'askbtn' + (['lesson', 'drops', 'jar', 'remix'].includes(V.name) && !AK.open ? '' : ' hide');
   ab.innerHTML = ST.hachi(26) + '<span>' + tr('Ask Hachi', 'Hỏi Hachi') + '</span>';
   if (V.name !== 'ask' && TK.listening) stopTalk();
+  if (V.name !== 'ask' && LIVE) liveStop();
   if (AK.open) drawAsk();
   fillTr();
   if (V.after) { const a = V.after; V.after = null; a(); }
@@ -721,24 +722,108 @@ async function askSend() {
   AK.busy = false; drawAsk();
 }
 
-// ================= TALK WITH HACHI (spoken practice: you speak → Claude replies → ElevenLabs voice → it listens again)
-let TK = { msgs: [], topic: 'lesson', busy: false, listening: false, auto: true, heard: '', err: '' };
+// ================= TALK WITH HACHI
+// Live call (default): OpenAI Realtime over WebRTC — speech in, speech out, you can interrupt.
+// Turn-by-turn (fallback): speech recognition → Claude → ElevenLabs voice.
+let TK = { msgs: [], topic: 'lesson', busy: false, listening: false, auto: true, heard: '', err: '', engine: 'live', live: '', muted: false };
+let LIVE = null, liveTick = null, liveDraw = 0;
+const mmss = ms => { const t = Math.floor(ms / 1000); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 VIEWS.ask = () => {
   const L = todaysLesson();
   const topics = [['lesson', tr(`Today's lesson (L${L.n})`, `Bài hôm nay (L${L.n})`)], ['day', tr('My day', 'Một ngày của mình')], ['family', tr('Family & weekend', 'Gia đình & cuối tuần')], ['work', tr('Work in Singapore', 'Công việc ở Singapore')]];
+  const live = TK.engine === 'live';
+  const bubbles = TK.msgs.map(m => m.role === 'me'
+    ? `<div class="msg me"><div><div class="bubble">${m.text ? jp(m.text) : '<span class="spinner" style="width:14px;height:14px"></span>'}</div>${m.tip ? `<div class="fb good" style="margin-top:6px;max-width:290px">${esc(m.tip)}</div>` : ''}</div></div>`
+    : `<div class="msg"><div style="flex:none">${ST.hachi(32)}</div><div><div class="bubble" ${live ? '' : `onclick="say(${esc(JSON.stringify(m.text))})"`}>${jt(m.text)}</div>${m.tip ? `<div class="fb good" style="margin-top:6px">${esc(m.tip)}</div>` : ''}</div></div>`).join('');
+  const intro = `<div class="card row" style="padding:14px">${ST.hachi(48)}<div style="font-size:14px;line-height:1.55">${live
+    ? tr('A real call: Hachi talks, you answer whenever you like, and you can cut in. Tips for anything you could say better appear under your lines.', 'Gọi như thật: Hachi nói, bạn trả lời lúc nào cũng được và có thể ngắt lời. Góp ý cho câu của bạn hiện ngay bên dưới.')
+    : tr('Tap the mic and Hachi starts. Answer out loud; he listens again after each reply.', 'Chạm mic để Hachi bắt đầu. Bạn trả lời thành tiếng; sau mỗi câu Hachi sẽ nghe tiếp.')}</div></div>`;
+  const controls = live
+    ? `<button class="mic ${TK.live === 'on' ? 'rec' : ''}" style="${TK.live === 'on' ? 'background:#D9534F;box-shadow:0 6px 0 #A33A37' : 'background:var(--mintd);box-shadow:0 6px 0 #1F5A44'}" aria-label="${TK.live ? 'End call' : 'Start call'}" onclick="${TK.live ? 'liveStop(true)' : 'liveStart()'}">${TK.live === 'connecting' ? '<span class="spinner"></span>' : TK.live === 'on' ? '<svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>' : '<svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>'}</button>
+       <div style="font-size:13px;color:var(--mut)">${TK.live === 'on' ? tr('On a call', 'Đang gọi') + ' · <span id="livetime">' + mmss(Date.now() - LIVE.start) + '</span>' : TK.live === 'connecting' ? tr('Connecting…', 'Đang kết nối…') : tr('Start a call with Hachi', 'Gọi cho Hachi')}</div>
+       <div class="row">${TK.live === 'on' ? `<button class="chip ${TK.muted ? 'on' : ''}" onclick="liveMute()">${TK.muted ? '🔇 ' + tr('Muted', 'Đã tắt mic') : '🎙 ' + tr('Mute', 'Tắt mic')}</button>` : ''}${TK.msgs.length && !TK.live ? `<button class="chip" onclick="TK.msgs=[];render()">${tr('Clear', 'Xoá')}</button>` : ''}</div>`
+    : `<button class="mic ${TK.listening ? 'rec' : ''}" aria-label="Talk" onclick="talkTap()">${ICO.mic}</button>
+       <div style="font-size:13px;color:var(--mut)">${TK.listening ? tr('Listening… speak now', 'Đang nghe… nói đi') : TK.busy ? tr('Hachi is thinking…', 'Hachi đang nghĩ…') : tr('Tap to talk', 'Chạm để nói')}</div>
+       <div class="row"><button class="chip ${TK.auto ? 'on' : ''}" onclick="TK.auto=!TK.auto;render()">${tr('Hands-free', 'Rảnh tay')}: ${TK.auto ? tr('on', 'bật') : tr('off', 'tắt')}</button>${TK.msgs.length ? `<button class="chip" onclick="TK.msgs=[];stopTalk();render()">${tr('New chat', 'Cuộc mới')}</button>` : ''}</div>`;
   return `<div class="top">${backBtn()}<h2>${tr('Talk with Hachi', 'Nói chuyện với Hachi')}</h2><button class="badge" style="border:none" onclick="openAsk()">${tr('Type a question', 'Hỏi bằng chữ')}</button></div>
   <div class="pad">
-    <div class="row" style="flex-wrap:wrap;gap:6px">${topics.map(([k, l]) => `<button class="chip ${TK.topic === k ? 'on' : ''}" onclick="TK.topic='${k}';TK.msgs=[];stopTalk();render()">${l}</button>`).join('')}</div>
-    <div style="margin-top:12px" id="tkmsgs">${TK.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${jp(m.text)}</div></div>` : `<div class="msg"><div style="flex:none">${ST.hachi(32)}</div><div><div class="bubble" onclick="say(${esc(JSON.stringify(m.text))})">${jt(m.text)}</div>${m.tip ? `<div class="fb good" style="margin-top:6px">${esc(m.tip)}</div>` : ''}</div></div>`).join('') || `<div class="card row" style="padding:14px">${ST.hachi(48)}<div style="font-size:14px;line-height:1.55">${tr('Tap the mic and Hachi starts the conversation in Japanese. Answer out loud; he listens again after each reply and gives a short tip when something could be better.', 'Chạm mic để Hachi bắt đầu nói chuyện bằng tiếng Nhật. Bạn trả lời thành tiếng; sau mỗi câu Hachi sẽ nghe tiếp và góp ý ngắn nếu cần.')}</div></div>`}
+    <div class="row" style="gap:6px;margin-bottom:8px">${[['live', tr('📞 Live call', '📞 Gọi trực tiếp')], ['claude', tr('💬 Turn by turn', '💬 Từng lượt')]].map(([k, l]) => `<button class="chip ${TK.engine === k ? 'on' : ''}" onclick="if(!TK.live){TK.engine='${k}';TK.msgs=[];stopTalk();render()}">${l}</button>`).join('')}</div>
+    <div class="row" style="flex-wrap:wrap;gap:6px">${topics.map(([k, l]) => `<button class="chip ${TK.topic === k ? 'on' : 'mint'}" onclick="if(!TK.live){TK.topic='${k}';TK.msgs=[];stopTalk();render()}">${l}</button>`).join('')}</div>
+    <div style="margin-top:12px" id="tkmsgs">${bubbles || intro}
     ${TK.heard ? `<div class="msg me"><div class="bubble blank">${esc(TK.heard)}</div></div>` : ''}
     ${TK.busy ? '<div style="text-align:center;margin:8px"><span class="spinner"></span></div>' : ''}${TK.err ? `<div class="fb bad">${esc(TK.err)}</div>` : ''}</div>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:16px">
-      <button class="mic ${TK.listening ? 'rec' : ''}" aria-label="Talk" onclick="talkTap()">${ICO.mic}</button>
-      <div style="font-size:13px;color:var(--mut)">${TK.listening ? tr('Listening… speak now', 'Đang nghe… nói đi') : TK.busy ? tr('Hachi is thinking…', 'Hachi đang nghĩ…') : tr('Tap to talk', 'Chạm để nói')}</div>
-      <div class="row"><button class="chip ${TK.auto ? 'on' : ''}" onclick="TK.auto=!TK.auto;render()">${tr('Hands-free', 'Rảnh tay')}: ${TK.auto ? tr('on', 'bật') : tr('off', 'tắt')}</button>${TK.msgs.length ? `<button class="chip" onclick="TK.msgs=[];stopTalk();render()">${tr('New chat', 'Cuộc mới')}</button>` : ''}</div>
-    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:16px">${controls}</div>
   </div>`;
 };
+
+// ---- live call (OpenAI Realtime, WebRTC)
+async function liveStart() {
+  if (LIVE) return;
+  TK.err = ''; TK.live = 'connecting'; TK.msgs = []; render();
+  const audio = new Audio(); audio.autoplay = true; audio.setAttribute('playsinline', ''); audio.play().catch(() => {});   // unlock while we still have the tap
+  let pc, stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const L = todaysLesson();
+    const r = await fetch('/api/realtime', { method: 'POST', headers: { 'content-type': 'application/json', 'x-passcode': S.settings.pass || '' }, body: JSON.stringify({ topic: TK.topic, lesson: L.n, title: L.title, grammar: L.grammar.join(' / '), diff: S.settings.diff }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 501 ? tr('Add OPENAI_API_KEY on Vercel to use live calls.', 'Cần thêm OPENAI_API_KEY trên Vercel để gọi trực tiếp.') : r.status === 401 && j.error === 'passcode' ? tr('Passcode needed — add it in Settings.', 'Cần mã — thêm trong Cài đặt.') : (j.error || 'Error ' + r.status));
+    pc = new RTCPeerConnection();
+    pc.ontrack = e => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    const dc = pc.createDataChannel('oai-events');
+    dc.onmessage = e => { try { liveEvent(JSON.parse(e.data)); } catch (x) {} };
+    dc.onopen = () => dc.send(JSON.stringify({ type: 'response.create' }));   // Hachi says hello first
+    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+    const sr = await fetch('https://api.openai.com/v1/realtime/calls', { method: 'POST', body: offer.sdp, headers: { Authorization: 'Bearer ' + j.key, 'Content-Type': 'application/sdp' } });
+    if (!sr.ok) throw new Error('OpenAI ' + sr.status + ' ' + (await sr.text()).slice(0, 120));
+    await pc.setRemoteDescription({ type: 'answer', sdp: await sr.text() });
+    LIVE = { pc, dc, stream, audio, start: Date.now(), items: {} };
+    TK.live = 'on'; TK.muted = false; bumpStreak(); render();
+    liveTick = setInterval(() => {
+      const el = $('#livetime'); if (el && LIVE) el.textContent = mmss(Date.now() - LIVE.start);
+      if (LIVE && Date.now() - LIVE.start > 15 * 60000) { liveStop(true); toast(tr('Call ended after 15 minutes', 'Cuộc gọi tự kết thúc sau 15 phút')); }
+    }, 1000);
+    pc.onconnectionstatechange = () => { if (['failed', 'disconnected', 'closed'].includes(pc.connectionState) && LIVE) { liveStop(); TK.err = tr('The call dropped.', 'Cuộc gọi bị ngắt.'); render(); } };
+  } catch (e) {
+    try { pc && pc.close(); } catch (x) {} if (stream) stream.getTracks().forEach(t => t.stop());
+    LIVE = null; TK.live = ''; TK.err = e.name === 'NotAllowedError' ? tr('Allow the microphone to talk with Hachi.', 'Hãy cho phép dùng micro để nói với Hachi.') : e.message; render();
+  }
+}
+function liveStop(byUser) {
+  clearInterval(liveTick); liveTick = null;
+  if (LIVE) { try { LIVE.dc.close(); } catch (e) {} try { LIVE.pc.close(); } catch (e) {} LIVE.stream.getTracks().forEach(t => t.stop()); try { LIVE.audio.pause(); } catch (e) {} }
+  LIVE = null; TK.live = '';
+  if (byUser) render();
+}
+function liveMute() { if (!LIVE) return; TK.muted = !TK.muted; LIVE.stream.getAudioTracks().forEach(t => t.enabled = !TK.muted); render(); }
+function liveMsg(id, role) {
+  let m = TK.msgs.find(x => x.id === id);
+  if (!m) { m = { id, role, text: '' }; TK.msgs.push(m); }
+  return m;
+}
+function liveRedraw() { if (liveDraw) return; liveDraw = requestAnimationFrame(() => { liveDraw = 0; if (V.name === 'ask') { render(); window.scrollTo(0, document.body.scrollHeight); } }); }
+function liveEvent(ev) {
+  const t = ev.type || '';
+  if (t === 'input_audio_buffer.committed' && ev.item_id) { liveMsg(ev.item_id, 'me'); liveRedraw(); }
+  else if (t === 'conversation.item.input_audio_transcription.completed') {
+    const m = liveMsg(ev.item_id, 'me'); m.text = (ev.transcript || '').trim() || '…'; liveRedraw();
+    if (m.text.length > 1) liveTip(m);
+  }
+  else if (/^response\.(output_)?audio_transcript\.delta$/.test(t)) { const m = liveMsg(ev.item_id || ev.response_id, 'ai'); m.text += ev.delta || ''; liveRedraw(); }
+  else if (/^response\.(output_)?audio_transcript\.done$/.test(t)) { const m = liveMsg(ev.item_id || ev.response_id, 'ai'); m.text = ev.transcript || m.text; liveRedraw(); }
+  else if (t === 'error') { TK.err = (ev.error && ev.error.message) || 'Error'; liveRedraw(); }
+}
+async function liveTip(m) {
+  try {
+    const L = todaysLesson();
+    const ctx = TK.msgs.filter(x => x.text).slice(-6).map(x => (x.role === 'me' ? 'Her' : 'Hachi') + ': ' + x.text).join('\n');
+    const j = await api('tip', { said: m.text, context: ctx, grammar: TK.topic === 'lesson' ? L.grammar.join(' / ') : '' });
+    if (j.tip) { m.tip = j.tip; liveRedraw(); }
+  } catch (e) {}
+}
+
+// ---- turn by turn (Claude)
 function stopTalk() { TK.listening = false; TK.heard = ''; if (rec) { try { rec.abort(); } catch (e) {} } stopAudio(); }
 function talkTap() {
   if (TK.listening) { stopTalk(); render(); return; }
