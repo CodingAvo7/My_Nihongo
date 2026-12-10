@@ -2,7 +2,7 @@ import { checkPass } from "./_anthropic.js";
 
 // Mints a short-lived OpenAI Realtime key so the phone can talk to Hachi over WebRTC
 // (speech in, speech out, you can interrupt). Needs OPENAI_API_KEY on Vercel.
-const MODELS = (process.env.OPENAI_REALTIME_MODEL ? [process.env.OPENAI_REALTIME_MODEL] : []).concat(["gpt-realtime-2.1", "gpt-realtime"]);
+const MODELS = (process.env.OPENAI_REALTIME_MODEL ? [process.env.OPENAI_REALTIME_MODEL] : []).concat(["gpt-realtime-2.1", "gpt-realtime-2.1-mini"]);
 const VOICE = process.env.OPENAI_REALTIME_VOICE || "marin";
 const TRANSCRIBE = process.env.OPENAI_TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
 const clip = (s, n) => String(s ?? "").slice(0, n);
