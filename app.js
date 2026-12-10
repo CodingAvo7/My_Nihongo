@@ -753,8 +753,37 @@ VIEWS.ask = () => {
     ${TK.heard ? `<div class="msg me"><div class="bubble blank">${esc(TK.heard)}</div></div>` : ''}
     ${TK.busy ? '<div style="text-align:center;margin:8px"><span class="spinner"></span></div>' : ''}${TK.err ? `<div class="fb bad">${esc(TK.err)}</div>` : ''}</div>
     <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:16px">${controls}</div>
+    ${(S.talks || []).length && !TK.live ? `<div class="lbl" style="margin-top:22px">${tr('PAST CONVERSATIONS', 'CÁC CUỘC TRÒ CHUYỆN TRƯỚC')}</div>
+      ${(S.talks || []).slice(0, 20).map(t => { const d = new Date(t.date), tips = t.msgs.filter(m => m.tip).length; return `<button class="vrow" style="margin-bottom:6px;align-items:center" onclick="openTalk('${t.id}')"><span style="font-size:13px;font-weight:800">${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span><span style="font-size:12px;color:var(--mut)">${t.engine === 'live' ? '📞 ' + mmss(t.ms) : '💬'} · ${esc(talkTopicName(t))}</span><span style="flex:1;text-align:right;font-size:12px;color:var(--mintd);font-weight:800">${tips ? tips + tr(' tips', ' góp ý') : ''}</span></button>`; }).join('')}` : ''}
   </div>`;
 };
+function talkTopicName(t) { return { lesson: tr('Lesson ', 'Bài ') + t.lesson, day: tr('My day', 'Một ngày'), family: tr('Family', 'Gia đình'), work: tr('Work', 'Công việc') }[t.topic] || ''; }
+function openTalk(id) {
+  const t = (S.talks || []).find(x => x.id === id); if (!t) return;
+  const box = document.createElement('div'); box.className = 'sheet'; box.onclick = ev => { if (ev.target === box) box.remove(); };
+  const draw = busy => {
+    box.innerHTML = `<div class="in">
+      <div class="between"><b>${new Date(t.date).toLocaleString(VI() ? 'vi-VN' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(talkTopicName(t))}</b><button class="icon" aria-label="Close" onclick="this.closest('.sheet').remove()">✕</button></div>
+      ${t.summary ? `<div class="fb good" style="white-space:pre-wrap">${jp(t.summary)}</div>` : `<button class="btn soft sm" style="margin-top:10px" ${busy ? 'disabled' : ''} onclick="summTalk('${t.id}')">${busy ? '<span class="spinner"></span>' : '✨ ' + tr('Summary & what to practise', 'Tóm tắt & điểm cần luyện')}</button>`}
+      <div style="margin-top:12px">${t.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div><div class="bubble">${jp(m.text)}</div>${m.tip ? `<div class="fb good" style="margin-top:6px;max-width:290px">${esc(m.tip)}</div>` : ''}</div></div>` : `<div class="msg"><div style="flex:none">${ST.hachi(28)}</div><div class="bubble">${jt(m.text)}</div></div>`).join('')}</div>
+      <div class="row" style="margin-top:12px"><button class="btn ghost sm" onclick="copyTalk('${t.id}')">${tr('Copy transcript', 'Sao chép')}</button><button class="btn ghost sm" onclick="if(confirm('${tr('Delete this conversation?', 'Xoá cuộc trò chuyện này?')}')){S.talks=S.talks.filter(x=>x.id!=='${t.id}');save();this.closest('.sheet').remove();render()}">${tr('Delete', 'Xoá')}</button></div>
+    </div>`;
+  };
+  box._draw = draw; box.id = 'talksheet'; document.body.appendChild(box); draw(false); fillTr();
+}
+async function summTalk(id) {
+  const t = S.talks.find(x => x.id === id), box = $('#talksheet'); if (box) box._draw(true);
+  try {
+    const j = await api('summary', { transcript: t.msgs.map(m => (m.role === 'me' ? 'Hoàng Anh' : 'Hachi') + '：' + m.text + (m.tip ? '  [tip: ' + m.tip + ']' : '')).join('\n') });
+    t.summary = j.summary; save();
+  } catch (e) { toast(e.message); }
+  if (box && box.isConnected) box._draw(false);
+}
+function copyTalk(id) {
+  const t = S.talks.find(x => x.id === id);
+  const txt = t.msgs.map(m => (m.role === 'me' ? 'Hoàng Anh' : 'Hachi') + '：' + m.text + (m.tip ? '\n   → ' + m.tip : '')).join('\n') + (t.summary ? '\n\n' + t.summary : '');
+  navigator.clipboard.writeText(txt).then(() => toast(tr('Copied', 'Đã sao chép'))).catch(() => prompt('', txt));
+}
 
 // ---- live call (OpenAI Realtime, WebRTC)
 async function liveStart() {
@@ -790,7 +819,21 @@ async function liveStart() {
     LIVE = null; TK.live = ''; TK.err = e.name === 'NotAllowedError' ? tr('Allow the microphone to talk with Hachi.', 'Hãy cho phép dùng micro để nói với Hachi.') : e.message; render();
   }
 }
+// ---- saved conversations (kept on this phone; included in Settings → backup)
+function saveTalk(engine, ms) {
+  const msgs = TK.msgs.filter(m => m.text && m.text !== '…').map(m => ({ role: m.role, text: m.text, tip: m.tip || '' }));
+  if (msgs.filter(m => m.role === 'me').length < 1) return;
+  S.talks = S.talks || [];
+  const id = TK.saveId || ('t' + Date.now());
+  const rec = { id, date: new Date().toISOString(), topic: TK.topic, lesson: todaysLesson().n, engine, ms: ms || 0, msgs };
+  const i = S.talks.findIndex(x => x.id === id);
+  if (i >= 0) S.talks[i] = Object.assign(S.talks[i], rec); else S.talks.unshift(rec);
+  S.talks = S.talks.slice(0, 60); TK.saveId = id; save();
+}
+function tipToJar(said, tip) { jarAdd({ type: 'talk', n: todaysLesson().n, q: said, a: tip }); }
 function liveStop(byUser) {
+  if (LIVE) saveTalk('live', Date.now() - LIVE.start);
+  TK.saveId = null;
   clearInterval(liveTick); liveTick = null;
   if (LIVE) { try { LIVE.dc.close(); } catch (e) {} try { LIVE.pc.close(); } catch (e) {} LIVE.stream.getTracks().forEach(t => t.stop()); try { LIVE.audio.pause(); } catch (e) {} }
   LIVE = null; TK.live = '';
@@ -819,12 +862,12 @@ async function liveTip(m) {
     const L = todaysLesson();
     const ctx = TK.msgs.filter(x => x.text).slice(-6).map(x => (x.role === 'me' ? 'Her' : 'Hachi') + ': ' + x.text).join('\n');
     const j = await api('tip', { said: m.text, context: ctx, grammar: TK.topic === 'lesson' ? L.grammar.join(' / ') : '' });
-    if (j.tip) { m.tip = j.tip; liveRedraw(); }
+    if (j.tip) { m.tip = j.tip; tipToJar(m.text, j.tip); saveTalk('live', LIVE ? Date.now() - LIVE.start : 0); liveRedraw(); }
   } catch (e) {}
 }
 
 // ---- turn by turn (Claude)
-function stopTalk() { TK.listening = false; TK.heard = ''; if (rec) { try { rec.abort(); } catch (e) {} } stopAudio(); }
+function stopTalk() { if (TK.engine === 'claude') TK.saveId = null; TK.listening = false; TK.heard = ''; if (rec) { try { rec.abort(); } catch (e) {} } stopAudio(); }
 function talkTap() {
   if (TK.listening) { stopTalk(); render(); return; }
   if (!TK.msgs.length) return talkSend(true);
@@ -842,7 +885,9 @@ async function talkSend(first) {
   TK.busy = true; TK.err = ''; render();
   try {
     const j = await api('talk', { topic: TK.topic, lesson: L.n, title: L.title, grammar: L.grammar.join(' / '), messages: TK.msgs });
-    TK.msgs.push({ role: 'ai', text: j.reply, tip: j.tip }); TK.busy = false; render();
+    TK.msgs.push({ role: 'ai', text: j.reply, tip: j.tip }); TK.busy = false;
+    if (j.tip && !first) tipToJar(TK.msgs[TK.msgs.length - 2].text, j.tip);
+    saveTalk('claude'); render();
     window.scrollTo(0, document.body.scrollHeight);
     say(j.reply, () => { if (TK.auto && V.name === 'ask' && !TK.busy) setTimeout(talkListen, 250); });
   } catch (e) { TK.busy = false; TK.err = e.message; render(); }

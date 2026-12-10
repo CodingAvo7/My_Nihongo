@@ -73,6 +73,12 @@ ${items.map((x, i) => i + 1 + '. ' + x).join('\n')}`;
 Reply with JSON only: {"vi": "short Vietnamese meaning (a few words)", "en": "short English meaning", "note": "one short note in Vietnamese: how it relates to the Hán Việt word in Vietnamese (same / similar / different meaning) and a usage tip"}`;
         return res.json(parseJson(await ask(q, 400)));
       }
+      case "summary": {
+        const q = `Here is a spoken Japanese practice conversation between a learner (Hoàng Anh, N4→N3, native Vietnamese) and her tutor Hachi, with the tips she got:
+${clip(b.transcript, 8000)}
+Write a short review in ${lang}: 1) one line on how it went; 2) "Câu tự nhiên hơn" / more natural phrasing: up to 4 of her lines with a better Japanese version; 3) up to 3 grammar points or words to practise next, each with a Japanese example${b.lang === "vi" ? " (mention Hán Việt links where useful)" : ""}. Plain text with short headings, no markdown symbols. Reply with JSON only: {"summary": "..."}`;
+        return res.json(parseJson(await ask(q, 1200)));
+      }
       case "tip": {
         const q = `A Japanese learner (around N4-N3, native Vietnamese) said this out loud in a live conversation (speech-to-text, so ignore small transcription slips): "${clip(b.said, 300)}"
 Recent conversation:
