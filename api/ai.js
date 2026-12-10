@@ -61,6 +61,13 @@ Reply with JSON only: {"reply": "your next line in Japanese", "english": "its En
         if (!msgs.length || msgs[0].role !== "user") msgs.unshift({ role: "user", content: "（始めてください）" });
         return res.json(parseJson(await ask(msgs, 700, sys)));
       }
+      case "tr": {
+        const items = (Array.isArray(b.items) ? b.items : []).slice(0, 25).map(x => clip(x, 300));
+        if (!items.length) return res.json({ t: [] });
+        const q = `Translate each Japanese line into natural ${lang} (a learner's study aid: keep it faithful and short; for a lone word or fragment give its meaning). Reply with JSON only: {"t": [translations in the same order]}
+${items.map((x, i) => i + 1 + '. ' + x).join('\n')}`;
+        return res.json(parseJson(await ask(q, 2500)));
+      }
       case "word": {
         const q = `Japanese word "${clip(b.word, 30)}" (dictionary form ${clip(b.lemma, 30)}, reading ${clip(b.reading, 40)}, Hán Việt ${clip(b.hv, 60)}).
 Reply with JSON only: {"vi": "short Vietnamese meaning (a few words)", "en": "short English meaning", "note": "one short note in Vietnamese: how it relates to the Hán Việt word in Vietnamese (same / similar / different meaning) and a usage tip"}`;

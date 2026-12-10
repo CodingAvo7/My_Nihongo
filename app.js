@@ -79,7 +79,7 @@ async function openWord(s) {
       <div class="between"><div><div style="font-size:34px;font-weight:900;line-height:1.2">${esc(s)}</div><div style="font-size:16px;color:var(--rosed);font-weight:700">${esc(d.r || reading)}</div></div>
         <div class="row">${sayBtn(d.r || reading || s)}<button class="icon" aria-label="Close" onclick="this.closest('.sheet').remove()">✕</button></div></div>
       ${d.l !== s ? `<div style="font-size:13px;color:var(--mut);margin-top:6px">${tr('Dictionary form', 'Thể từ điển')}: <b style="color:var(--ink)">${esc(d.l)}</b> ${esc(d.lr || '')}</div>` : ''}
-      <div class="lbl">HÁN VIỆT</div><div style="font-size:20px;font-weight:900;letter-spacing:.04em;color:var(--lavd)">${esc(hv)}</div>
+      <div class="lbl">HÁN VIỆT</div><div style="font-size:20px;font-weight:900;letter-spacing:.04em">${esc(hv)}</div>
       <div class="lbl">${tr('MEANING', 'NGHĨA')}</div>
       <div style="font-size:16px;line-height:1.5">${mean ? esc(mean) : busy ? '<span class="spinner"></span>' : esc(VI() ? '' : d.en)}</div>
       ${ai && ai.note ? `<div class="gnote">${esc(ai.note)}</div>` : ''}
@@ -95,6 +95,36 @@ async function openWord(s) {
     catch (e) { if (box.isConnected) draw({ vi: d.en ? d.en : '（' + e.message + '）' }); }
   }
 }
+
+// ---------- sentence translation (tap 訳 on any sentence, or turn on Dịch for all)
+const TRS = new Set();
+const trKey = t => 'tr:' + S.settings.lang + ':' + t;
+function jt(t) {
+  t = String(t ?? ''); if (!t.trim()) return '';
+  const c = S.cache[trKey(t)], on = S.settings.autoTr || TRS.has(t);
+  return `${jp(t)}<button class="tb" data-s="${esc(t)}" aria-label="${tr('Translate', 'Dịch')}">訳</button><span class="trx${on ? ' on' : ''}" data-s="${esc(t)}">${c ? esc(c) : on ? '…' : ''}</span>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.tb'); if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const t = b.dataset.s; if (TRS.has(t)) TRS.delete(t); else TRS.add(t);
+  document.querySelectorAll('.trx').forEach(x => { if (x.dataset.s === t) x.classList.toggle('on', TRS.has(t) || !!S.settings.autoTr); });
+  fillTr();
+}, true);
+let trBusy = false;
+async function fillTr() {
+  if (trBusy) return;
+  const need = [...new Set([...document.querySelectorAll('.trx.on')].map(x => x.dataset.s).filter(t => !S.cache[trKey(t)]))].slice(0, 25);
+  document.querySelectorAll('.trx.on').forEach(x => { const c = S.cache[trKey(x.dataset.s)]; if (c) x.textContent = c; });
+  if (!need.length) return;
+  trBusy = true;
+  try { const j = await api('tr', { items: need }); (j.t || []).forEach((x, i) => { if (x && need[i]) S.cache[trKey(need[i])] = x; }); save(); }
+  catch (e) { document.querySelectorAll('.trx.on').forEach(x => { if (!S.cache[trKey(x.dataset.s)]) x.textContent = '（' + e.message + '）'; }); trBusy = false; return; }
+  trBusy = false;
+  document.querySelectorAll('.trx.on').forEach(x => { const c = S.cache[trKey(x.dataset.s)]; if (c) x.textContent = c; });
+  if (document.querySelector('.trx.on') && [...document.querySelectorAll('.trx.on')].some(x => !S.cache[trKey(x.dataset.s)])) fillTr();
+}
+function toggleAutoTr() { S.settings.autoTr = !S.settings.autoTr; save(); render(); }
 
 // ---------- audio (ElevenLabs clip if present, else device voice)
 let jaVoice = null, aEl = null;
@@ -170,6 +200,11 @@ function render() {
   const tab = { home: 'home', lesson: 'home', remix: 'home', drops: 'drops', jar: 'jar', ask: 'ask', settings: 'settings' }[V.name];
   $('#nav').innerHTML = [['home', 'ホーム', ic('lantern', 30)], ['drops', '屋台', ic('stall', 30)], ['jar', '瓶', ic('goldfish', 30)], ['ask', 'ハチ', ST.hachi(30)], ['settings', '設定', ic('uchiwa', 30)]]
     .map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')" aria-label="${l}">${i}<span>${l}</span></button>`).join('');
+  const pill = ['lesson', 'drops', 'jar', 'remix'].includes(V.name);
+  let tp = $('#trpill'); if (!tp) { tp = document.createElement('button'); tp.id = 'trpill'; tp.onclick = toggleAutoTr; document.body.appendChild(tp); }
+  tp.className = 'trpill' + (pill ? '' : ' hide') + (S.settings.autoTr ? ' on' : '');
+  tp.textContent = tr('Translate: ', 'Dịch: ') + (S.settings.autoTr ? tr('on', 'bật') : tr('off', 'tắt'));
+  fillTr();
   if (V.after) { const a = V.after; V.after = null; a(); }
 }
 const VIEWS = {};
@@ -263,7 +298,7 @@ function gramCards(L) {
   return (L.g2 || []).map(g => { const p = VI() ? g.pv || g.p : g.p, m = VI() ? g.mv ?? g.m : g.m, n = VI() ? g.nv ?? g.note : g.note; return `<div class="gp">
     <div class="gpat">${esc(p)}</div>
     ${m ? `<div class="gmean">${esc(m)}</div>` : ''}
-    ${g.ex.length ? `<div class="gexs">${g.ex.map(e => `<div class="gex"><span>${jp(e)}</span>${jpOnly(e) ? sayBtn(jpOnly(e)) : ''}</div>`).join('')}</div>` : ''}
+    ${g.ex.length ? `<div class="gexs">${g.ex.map(e => `<div class="gex"><span>${jt(e)}</span>${jpOnly(e) ? sayBtn(jpOnly(e)) : ''}</div>`).join('')}</div>` : ''}
     ${n ? `<div class="gnote">${jp(n.replace(/^\((.*)\)\.?$/, "$1"))}</div>` : ''}
   </div>`; }).join('');
 }
@@ -274,9 +309,9 @@ function overview(L) {
     <div class="lbl">${tr('GRAMMAR', 'NGỮ PHÁP')}</div>
     ${gramCards(L)}
     <div class="lbl">文型</div>
-    <div class="card" style="padding:4px 14px">${L.bunkei.map(b => `<div class="between" style="padding:8px 0"><div style="font-size:16px;line-height:1.6">${jp(b)}</div>${sayBtn(b)}</div>`).join('')}</div>
+    <div class="card" style="padding:4px 14px">${L.bunkei.map(b => `<div class="between" style="padding:8px 0"><div style="font-size:16px;line-height:1.6">${jt(b)}</div>${sayBtn(b)}</div>`).join('')}</div>
     <div class="lbl">${tr('WORDS · tap for details', 'TỪ VỰNG · chạm để xem')}</div>
-    <div style="display:flex;flex-direction:column;gap:6px">${L.vocab.map(v => `<button class="vrow" onclick="openWord(${esc(JSON.stringify(v.w))})"><span style="font-size:17px;font-weight:900">${esc(v.w)}</span>${v.r ? `<span style="color:var(--rosed);font-size:13px">${esc(v.r)}</span>` : ''}<span style="font-size:11px;color:var(--lavd);font-weight:900;letter-spacing:.03em">${esc(hvOf(v.w).toUpperCase().replace(/\?/g, '').trim())}</span><span style="flex:1;text-align:right;font-size:13px;color:var(--mut)">${esc(VI() ? v.vi : v.e)}</span></button>`).join('')}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${L.vocab.map(v => `<button class="vrow" onclick="openWord(${esc(JSON.stringify(v.w))})"><span style="font-size:17px;font-weight:900">${esc(v.w)}</span>${v.r ? `<span style="color:var(--rosed);font-size:13px">${esc(v.r)}</span>` : ''}<span style="flex:1;text-align:right;font-size:13px;color:var(--mut)">${esc(VI() ? v.vi : v.e)}</span></button>`).join('')}</div>
     <div class="row" style="margin-top:14px"><button class="btn ghost sm" onclick="S.today={date:dkey(),n:${L.n}};save();go('home')">${tr("Make this today's lesson", 'Chọn làm bài hôm nay')}</button><button class="btn ghost sm" onclick="askAbout(${L.n})">${tr('Ask Hachi', 'Hỏi Hachi')}</button></div>
   </div>`;
 }
@@ -295,29 +330,29 @@ function viewRun(L) {
   const R = RUN; if (!R) return '';
   const speakers = [...new Set(R.lines.map(l => l.s).filter(Boolean))];
   const head = R.kind === 'A'
-    ? `<div class="pad"><div class="card" style="overflow:hidden;position:relative"><div style="background:var(--pink)">${SCAL('#FFFFFF')}</div><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation scene" style="max-height:190px;object-fit:contain;border-radius:0"><div style="padding:9px 14px;background:var(--pink)" class="between"><div style="font-weight:900;font-size:15px">${esc(L.kaiwaTitle)}</div><div style="font-size:12px;font-weight:700;color:var(--rosed)">You are ${esc(R.role)}</div></div><div style="position:absolute;top:14px;right:10px">${ST.furin(24)}</div></div>
-      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><span style="font-size:12px;color:var(--mut);font-weight:700">Play as</span>${speakers.map(s => `<button class="chip ${s === R.role ? 'on' : ''}" onclick="RUN.role='${esc(s)}';RUN.i=0;RUN.shown=false;RUN.heard='';RUN.results=[];render();autoPlay()">${esc(s)}</button>`).join('')}</div></div>`
+    ? `<div class="pad"><div class="card" style="overflow:hidden;position:relative"><div style="background:var(--pink)">${SCAL('#FFFFFF')}</div><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation scene" style="max-height:190px;object-fit:contain;border-radius:0"><div style="padding:9px 14px;background:var(--pink)" class="between"><div style="font-weight:900;font-size:15px">${esc(L.kaiwaTitle)}</div><div style="font-size:12px;font-weight:700;color:var(--rosed)">${tr('You are', 'Bạn là')} ${esc(R.role)}</div></div><div style="position:absolute;top:14px;right:10px">${ST.furin(24)}</div></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><span style="font-size:12px;color:var(--mut);font-weight:700">${tr('Play as', 'Vai')}</span>${speakers.map(s => `<button class="chip ${s === R.role ? 'on' : ''}" onclick="RUN.role='${esc(s)}';RUN.i=0;RUN.shown=false;RUN.heard='';RUN.results=[];render();autoPlay()">${esc(s)}</button>`).join('')}</div></div>`
     : `<div class="pad"><div class="card" style="padding:12px 14px;background:var(--mintt)"><div class="row">${ST.torii(26)}<div style="font-weight:900">${esc(R.title || 'Errand')}</div></div><div style="font-size:13px;margin-top:6px;color:var(--mintd)">Today's details: <b>${esc(R.sub)}</b>${R.offline ? '<br><span style="color:var(--rosed)">Hachi couldn’t rewrite it, so this is the book version — swap the details in yourself as you speak.</span>' : ''}</div></div></div>`;
   let chat = '';
   for (let k = 0; k < Math.min(R.i, R.lines.length); k++) {
     const l = R.lines[k], mine = l.s === R.role;
-    chat += `<div class="msg ${mine ? 'me' : ''}">${mine ? '' : avatar(l.s)}<div class="bubble" onclick="say(${JSON.stringify(l.t).replace(/"/g, '&quot;')})">${jp(l.t)}</div></div>`;
+    chat += `<div class="msg ${mine ? 'me' : ''}">${mine ? '' : avatar(l.s)}<div class="bubble" onclick="say(${JSON.stringify(l.t).replace(/"/g, '&quot;')})">${jt(l.t)}</div></div>`;
   }
   let cur = '';
   if (R.i < R.lines.length) {
     const l = R.lines[R.i], mine = l.s === R.role;
     if (!mine) {
-      cur = `<div class="msg">${avatar(l.s)}<div class="bubble">${jp(l.t)}</div></div>
-      <div class="row" style="justify-content:center;gap:10px;margin-top:6px"><button class="btn ghost sm" onclick="say(RUN.lines[RUN.i].t)">${ICO.play} Again</button><button class="btn sm" onclick="runNext()">Next →</button></div>`;
+      cur = `<div class="msg">${avatar(l.s)}<div class="bubble">${jt(l.t)}</div></div>
+      <div class="row" style="justify-content:center;gap:10px;margin-top:6px"><button class="btn ghost sm" onclick="say(RUN.lines[RUN.i].t)">${ICO.play} ${tr('Again', 'Nghe lại')}</button><button class="btn sm" onclick="runNext()">${tr('Next', 'Tiếp')} →</button></div>`;
     } else {
       const grams = (byN(R.n).g2 || []).map(g => g.p).filter(x => x && x.length < 26).slice(0, 3);
-      cur = `<div class="msg me"><div class="bubble blank">${R.shown ? jp(l.t) : (R.heard ? esc(R.heard) : `<span class="hand" style="color:var(--rosed)">${hintFor(l.t)}</span>`)}</div></div>
+      cur = `<div class="msg me"><div class="bubble blank">${R.shown ? jt(l.t) : (R.heard ? esc(R.heard) : `<span class="hand" style="color:var(--rosed)">${hintFor(l.t)}</span>`)}</div></div>
       ${R.score != null ? `<div class="fb ${R.score >= .6 ? 'good' : 'bad'}">${R.score >= .8 ? tr('すごい！ Spot on.', 'すごい！ Chuẩn luôn.') : R.score >= .6 ? tr('Close enough — nice.', 'Gần đúng rồi — tốt lắm.') : tr('Not quite — compare with the line.', 'Chưa đúng lắm — so với câu gốc nhé.')} <b>${Math.round(R.score * 100)}%</b>${R.shown ? '' : ''}<div style="margin-top:4px">${jp(l.t)}</div></div>` : ''}
       <div style="font-size:12px;color:var(--mut);text-align:right;margin-top:4px">${tr('Your line — say it out loud', 'Lượt của bạn — nói to lên')}${grams.length ? ' · ' + grams.map(esc).join(' · ') : ''}</div>
       <div class="row" style="justify-content:center;gap:14px;margin-top:14px">
-        <button class="btn ghost sm" onclick="RUN.shown=true;say(RUN.lines[RUN.i].t);render()">Show</button>
+        <button class="btn ghost sm" onclick="RUN.shown=true;say(RUN.lines[RUN.i].t);render()">${tr('Show', 'Xem')}</button>
         ${micBtn('runListen(this)')}
-        ${R.score != null || R.shown ? `<div class="row" style="flex-direction:column;gap:6px"><button class="btn mintb sm" onclick="runGrade(true)">Got it</button><button class="btn soft sm" onclick="runGrade(false)">Jar it</button></div>` : `<button class="btn ghost sm" onclick="runType()">Type</button>`}
+        ${R.score != null || R.shown ? `<div class="row" style="flex-direction:column;gap:6px"><button class="btn mintb sm" onclick="runGrade(true)">Got it</button><button class="btn soft sm" onclick="runGrade(false)">Jar it</button></div>` : `<button class="btn ghost sm" onclick="runType()">${tr('Type', 'Gõ')}</button>`}
       </div>`;
     }
   } else {
@@ -374,8 +409,8 @@ function viewB(L) {
     <div style="border-radius:22px;background:var(--but);overflow:hidden;box-shadow:0 4px 14px rgba(154,116,16,.15)">${SCAL('#F7DE7E')}
       <div style="padding:6px 12px 12px">
         <div style="font-size:12px;font-weight:900;color:var(--butd)">PATTERN · 例</div>
-        <div style="font-size:15px;line-height:1.7;margin-top:4px">${d.cue ? jp(d.cue) + ' <b style="color:var(--rosed)">→</b> ' : ''}<span class="hand" style="font-size:16px">${jp(d.ans)}</span> ${sayBtn(d.ans)}</div>
-        <div class="reel spin" style="margin-top:10px" id="reel"><div class="ghost">${esc(others[0] || '')}</div><div class="win">${jp(it.cue)}</div><div class="ghost">${esc(others[1] || '')}</div></div>
+        <div style="font-size:15px;line-height:1.7;margin-top:4px">${d.cue ? jp(d.cue) + ' <b style="color:var(--rosed)">→</b> ' : ''}<span class="hand" style="font-size:16px">${jt(d.ans)}</span> ${sayBtn(d.ans)}</div>
+        <div class="reel spin" style="margin-top:10px" id="reel"><div class="ghost">${esc(others[0] || '')}</div><div class="win">${jt(it.cue)}</div><div class="ghost">${esc(others[1] || '')}</div></div>
       </div></div>
     <textarea class="inp" id="bans" rows="2" placeholder="${tr('Say it (mic) or type it…', 'Nói (mic) hoặc gõ câu trả lời…')}" style="margin-top:12px" oninput="BS.ans=this.value">${esc(B.ans)}</textarea>
     ${B.err ? `<div class="fb bad">${esc(B.err)}<div style="margin-top:6px">Compare with the pattern above, then rate yourself:</div><div class="row" style="margin-top:8px"><button class="btn mintb sm" onclick="bNext(true)">I had it</button><button class="btn soft sm" onclick="bNext(false)">Jar it</button></div></div>` : ''}
@@ -455,7 +490,7 @@ VIEWS.remix = () => {
   return `<div class="top">${backBtn(`go('lesson',{n:${R.n},step:'A'})`)}<h2>第${R.n}課 · リミックス</h2><div class="badge">Live</div></div>
   <div class="pad"><div class="row" style="flex-wrap:wrap;gap:6px">${['My flat in Singapore', 'Office', 'Preschool pickup', 'Hawker centre'].map(s => `<button class="chip ${s === R.setting ? 'on' : ''}" onclick="RX.setting='${s}';RX.msgs=[];render();rxSend(true)">${s}</button>`).join('')}</div>
   <div class="card" style="padding:10px 14px;margin-top:10px;font-size:13px;line-height:1.55">${esc(R.partner)} drops into your day. Answer using <b>${esc(L.title)}</b>.</div>
-  <div style="margin-top:12px">${R.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg">${avatar(R.partner)}<div><div class="bubble" onclick="say(${JSON.stringify(m.text).replace(/"/g, '&quot;')})">${jp(m.text)}</div>${m.english ? `<div class="en">${esc(m.english)}</div>` : ''}${m.tip ? `<div class="fb good" style="margin-top:6px">${ST.hachi(20)} ${esc(m.tip)}</div>` : ''}</div></div>`).join('')}
+  <div style="margin-top:12px">${R.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg">${avatar(R.partner)}<div><div class="bubble" onclick="say(${JSON.stringify(m.text).replace(/"/g, '&quot;')})">${jt(m.text)}</div>${m.english ? `<div class="en">${esc(m.english)}</div>` : ''}${m.tip ? `<div class="fb good" style="margin-top:6px">${ST.hachi(20)} ${esc(m.tip)}</div>` : ''}</div></div>`).join('')}
   ${R.busy ? '<div style="text-align:center"><span class="spinner"></span></div>' : ''}${R.err ? `<div class="fb bad">${esc(R.err)}</div>` : ''}</div>
   <textarea class="inp" id="rxin" rows="2" placeholder="Reply in Japanese…" oninput="RX.input=this.value">${esc(R.input)}</textarea>
   <div class="between" style="margin-top:12px"><span style="width:80px"></span>${micBtn('rxListen(this)')}<button class="btn sm" onclick="rxSend()">Send</button></div></div>`;
@@ -513,11 +548,11 @@ function dropCard(d) {
   const inputRow = (ph) => `<textarea class="inp" rows="2" placeholder="${ph}" oninput="DS['${d.id}'].ans=this.value" id="in_${d.id}">${esc(st.ans)}</textarea>
     <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="chip" onclick="dListen('${d.id}')">🎤 Speak</button><button class="btn sm soft" onclick="dCheck('${d.id}')" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="spinner"></span>' : 'Check'}</button></div>`;
   const fb = st.fb ? `<div class="fb ${st.fb.ok ? 'good' : 'bad'}"><b>${st.fb.ok ? 'いいね！' : tr('Try this:', 'Thử thế này:')}</b> ${jp(st.fb.corrected || st.fb.model || '')} ${sayBtn(st.fb.corrected || st.fb.model || '')}<div class="kana">${esc(st.fb.kana || '')}</div><div class="en">${esc(st.fb.english || '')}</div><ul>${(st.fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : st.err ? `<div class="fb bad">${esc(st.err)}</div>` : '';
-  if (d.type === 'word') body = `<div class="between"><div style="font-size:30px;font-weight:900">${jp(d.w)}</div>${sayBtn(d.r || d.w)}</div>${st.open ? `<div style="font-size:15px">${esc(d.r)} · ${esc(VI() && VOC[d.w] ? VOC[d.w].vi : d.e)}</div><div style="font-size:12px;color:var(--lavd);font-weight:900;margin-top:2px">${esc(hvOf(d.w).toUpperCase())}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Knew it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<div style="font-size:13px;color:var(--mut)">${tr('Say what it means, then flip.', 'Nói nghĩa của từ rồi lật thẻ.')}</div><button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;say('${esc(d.r || d.w)}');render()">Flip</button>`}`;
-  if (d.type === 'reibun') body = `<div style="font-size:16px;line-height:1.6">${jp(d.q)} ${sayBtn(d.q)}</div><div style="font-size:13px;color:var(--mut);margin-top:4px">${tr('How does the reply go? Say it, then reveal.', 'Câu đáp là gì? Nói ra rồi xem đáp án.')}</div>${st.open ? `<div class="fb good">${jp(d.a)} ${sayBtn(d.a)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
+  if (d.type === 'word') body = `<div class="between"><div style="font-size:30px;font-weight:900">${jp(d.w)}</div>${sayBtn(d.r || d.w)}</div>${st.open ? `<div style="font-size:15px">${esc(d.r)} · ${esc(VI() && VOC[d.w] ? VOC[d.w].vi : d.e)}</div><div style="font-size:12px;color:var(--mut);font-weight:700;margin-top:2px">${esc(hvOf(d.w).toUpperCase())}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Knew it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<div style="font-size:13px;color:var(--mut)">${tr('Say what it means, then flip.', 'Nói nghĩa của từ rồi lật thẻ.')}</div><button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;say('${esc(d.r || d.w)}');render()">Flip</button>`}`;
+  if (d.type === 'reibun') body = `<div style="font-size:16px;line-height:1.6">${jt(d.q)} ${sayBtn(d.q)}</div><div style="font-size:13px;color:var(--mut);margin-top:4px">${tr('How does the reply go? Say it, then reveal.', 'Câu đáp là gì? Nói ra rồi xem đáp án.')}</div>${st.open ? `<div class="fb good">${jt(d.a)} ${sayBtn(d.a)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
   if (d.type === 'picture') body = `<img class="picimg" src="${d.img}" alt="Scene from lesson ${d.n}" style="max-height:200px;object-fit:contain"><div style="font-size:13px;margin:8px 0">${esc(d.task)}</div>${inputRow('この絵では…')}${fb}`;
   if (d.type === 'pattern') body = `<div style="font-size:14px;line-height:1.55">${esc(gramText(d))}</div><div style="font-size:13px;color:var(--mut);margin:6px 0 8px">${tr('Make your own sentence — about your life in Singapore.', 'Tự đặt câu — về cuộc sống của bạn ở Singapore.')}</div>${inputRow('わたしは…')}${fb}`;
-  if (d.type === 'line') body = `<div class="msg">${avatar(d.prev.s)}<div class="bubble">${jp(d.prev.t)}</div></div><div style="font-size:13px;color:var(--mut)">What does <b>${esc(d.cur.s)}</b> say next? <span class="hand">${esc(d.cur.t.slice(0, 2))}…</span></div>${st.open ? `<div class="fb good">${jp(d.cur.t)} ${sayBtn(d.cur.t)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
+  if (d.type === 'line') body = `<div class="msg">${avatar(d.prev.s)}<div class="bubble">${jt(d.prev.t)}</div></div><div style="font-size:13px;color:var(--mut)">What does <b>${esc(d.cur.s)}</b> say next? <span class="hand">${esc(d.cur.t.slice(0, 2))}…</span></div>${st.open ? `<div class="fb good">${jt(d.cur.t)} ${sayBtn(d.cur.t)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
   if (d.type === 'drill') body = `<div style="font-size:13px;color:var(--mut)">例 ${jp(d.ex.cue)} → <span class="hand">${jp(d.ex.ans)}</span></div><div class="reel" style="margin:8px 0"><div class="win">${jp(d.cue)}</div></div>${inputRow('Follow the pattern…')}${fb}`;
   if (d.type === 'snap') body = `<div style="font-size:16px;line-height:1.6">${jp(d.prompt)}</div><div style="font-size:12px;color:var(--mut)">${esc(d.hint || '')}</div>${st.open ? `<div class="fb good">${esc(d.answer)}<div class="en">${esc(d.why || '')}</div></div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
   const after = st.fb || st.err ? `<div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',${!!(st.fb && st.fb.ok)})">Done</button></div>` : '';
@@ -589,8 +624,8 @@ VIEWS.jar = () => {
     ${it ? `<div class="card" style="padding:16px;margin-top:14px">
       <div class="between"><span class="chip pink">L${it.n || '–'} · ${esc(it.type)}</span><span style="font-size:12px;color:var(--mut)">${JR.i + 1} / ${JR.list.length}</span></div>
       ${it.ex ? `<div style="font-size:12px;color:var(--mut);margin-top:10px">例 ${esc(it.ex)}</div>` : ''}
-      <div style="font-size:18px;line-height:1.6;margin-top:10px;white-space:pre-line">${jp(it.q)}</div>
-      ${JR.open ? `<div class="fb good" style="font-size:16px">${jp(it.a)} ${sayBtn(String(it.a).split(' · ')[0])}</div><div class="row" style="margin-top:12px"><button class="btn mintb" style="flex:1" onclick="jarRate(true)">Got it</button><button class="btn soft" style="flex:1" onclick="jarRate(false)">Again</button></div>`
+      <div style="font-size:18px;line-height:1.6;margin-top:10px;white-space:pre-line">${jt(it.q)}</div>
+      ${JR.open ? `<div class="fb good" style="font-size:16px">${jt(it.a)} ${sayBtn(String(it.a).split(' · ')[0])}</div><div class="row" style="margin-top:12px"><button class="btn mintb" style="flex:1" onclick="jarRate(true)">Got it</button><button class="btn soft" style="flex:1" onclick="jarRate(false)">Again</button></div>`
         : `<div style="font-size:13px;color:var(--mut);margin-top:8px">${tr('Say the answer out loud, then check.', 'Nói to câu trả lời rồi kiểm tra.')}</div><button class="btn" style="width:100%;margin-top:12px" onclick="JR.open=true;render()">Show</button>`}
     </div>` : `<div style="text-align:center;margin:30px 0;color:var(--mut)">${ST.goldfish(56)}<div style="margin-top:8px">${tr('Nothing due — the jar is resting.', 'Hôm nay không có gì cần ôn.')}</div></div>`}
   </div>`;

@@ -10,11 +10,11 @@
 <link rel="apple-touch-icon" href="img/icon.png">
 <title>My Nihongo · お祭り</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;500;700;900&family=Klee+One:wght@600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Zen+Maru+Gothic:wght@400;500;700;900&family=Klee+One:wght@600&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#FFF7F4;--ink:#3B2E3A;--mut:#7A6A78;--rose:#E06B8F;--rosed:#B84A6E;--pink:#FCE1E8;--lav:#CFC3EE;--lavd:#6E5BB0;--lavt:#EEE9FA;--mint:#BDE8D5;--mintd:#2F7D60;--mintt:#E6F6EE;--but:#FFF1B8;--butd:#8A6A0E;--line:#EADFE6}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Zen Maru Gothic',system-ui,sans-serif;font-size:16px}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'Nunito','Zen Maru Gothic',system-ui,sans-serif;font-size:16px}
 button{font-family:inherit;color:inherit;cursor:pointer}
 input,textarea,select{font-family:inherit;font-size:16px;color:var(--ink)}
 a{color:var(--rosed)}
@@ -99,10 +99,15 @@ textarea.inp{resize:none;line-height:1.5}
 .gmean{font-size:14px;color:var(--mut);margin-top:7px;line-height:1.5}
 .gexs{margin-top:6px}
 .gex{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1.5px dashed var(--line);font-size:16px;line-height:1.55}
-.gnote{margin-top:8px;font-size:13px;background:var(--lavt);color:var(--lavd);border-radius:12px;padding:8px 10px;line-height:1.55}
+.gnote{margin-top:8px;font-size:13px;background:var(--lavt);color:var(--ink);border-radius:12px;padding:8px 10px;line-height:1.55}
 .w{border-bottom:1.5px dotted rgba(184,74,110,.55);cursor:pointer}
 .w:active{background:var(--pink);border-radius:4px}
 .vrow{display:flex;align-items:baseline;gap:8px;background:#fff;border:none;border-radius:14px;padding:10px 12px;text-align:left;box-shadow:0 2px 8px rgba(59,46,58,.06);width:100%}
+.tb{border:none;background:var(--lavt);color:var(--lavd);font-size:10px;font-weight:900;border-radius:6px;padding:1px 5px;margin-left:5px;vertical-align:2px;line-height:1.5;font-family:'Zen Maru Gothic',sans-serif}
+.trx{display:none}
+.trx.on{display:block;font-family:'Nunito',sans-serif;font-size:13px;color:var(--mut);line-height:1.45;margin-top:3px}
+.trpill{position:fixed;right:max(14px,calc(50% - 226px));bottom:calc(86px + env(safe-area-inset-bottom));z-index:21;border:none;border-radius:999px;padding:8px 14px;font-weight:800;font-size:13px;background:#fff;color:var(--lavd);box-shadow:0 4px 12px rgba(110,91,176,.25)}
+.trpill.on{background:var(--lavd);color:#fff}
 .lbl{font-size:12px;font-weight:900;color:var(--mut);margin:14px 0 6px;letter-spacing:.03em}
 .picimg{width:100%;display:block;background:#fff;border-radius:16px}
 .kana{font-size:13px;color:var(--mut)}
