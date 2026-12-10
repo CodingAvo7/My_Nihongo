@@ -208,12 +208,21 @@ VIEWS.lesson = () => {
   return `<div class="top">${backBtn(V.step === 'C' && V.errand != null ? `go('lesson',{n:${L.n},step:'C'})` : "go('home')")}<h2>${titles[V.step]}</h2><div class="badge">${right}</div></div>
   ${V.step !== 'O' ? stepsBar(L.n, V.step) : ''}${body}`;
 };
+const jpOnly = t => String(t).replace(/\([^)]*\)|（[^）]*）/g, '').replace(/[A-Za-z"'][^\u3040-\u30ff\u3400-\u9fff]*/g, '').trim();
+function gramCards(L) {
+  return (L.g2 || []).map(g => `<div class="gp">
+    <div class="gpat">${esc(g.p)}</div>
+    ${g.m ? `<div class="gmean">${esc(g.m)}</div>` : ''}
+    ${g.ex.length ? `<div class="gexs">${g.ex.map(e => `<div class="gex"><span>${esc(e)}</span>${jpOnly(e) ? sayBtn(jpOnly(e)) : ''}</div>`).join('')}</div>` : ''}
+    ${g.note ? `<div class="gnote">${esc(g.note.replace(/^\((.*)\)\.?$/, "$1"))}</div>` : ''}
+  </div>`).join('');
+}
 function overview(L) {
   return `<div class="pad">
     <div class="card" style="overflow:hidden"><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation illustration" style="max-height:220px;object-fit:contain"><div style="padding:10px 14px;background:var(--pink);font-weight:900">${esc(L.kaiwaTitle)}</div></div>
     <div class="row" style="gap:8px;margin-top:12px"><button class="btn" style="flex:1" onclick="openLesson(${L.n},'A')">A 会話</button><button class="btn soft" style="flex:1" onclick="openLesson(${L.n},'B')">B 文型</button><button class="btn mintb" style="flex:1" onclick="openLesson(${L.n},'C')">C 一日</button></div>
     <div class="lbl">GRAMMAR</div>
-    <div class="card" style="padding:4px 14px">${L.grammar.map(g => `<div style="padding:9px 0;border-bottom:1.5px dashed var(--line);font-size:14px;line-height:1.55">${esc(g)}</div>`).join('')}</div>
+    ${gramCards(L)}
     <div class="lbl">文型</div>
     <div class="card" style="padding:4px 14px">${L.bunkei.map(b => `<div class="between" style="padding:8px 0"><div style="font-size:15px">${esc(b)}</div>${sayBtn(b)}</div>`).join('')}</div>
     <div class="lbl">WORDS · tap to hear</div>
@@ -251,7 +260,7 @@ function viewRun(L) {
       cur = `<div class="msg">${avatar(l.s)}<div class="bubble">${esc(l.t)}</div></div>
       <div class="row" style="justify-content:center;gap:10px;margin-top:6px"><button class="btn ghost sm" onclick="say(RUN.lines[RUN.i].t)">${ICO.play} Again</button><button class="btn sm" onclick="runNext()">Next →</button></div>`;
     } else {
-      const grams = (byN(R.n).grammar || []).map(g => (g.match(/^[^—（(]+/) || [''])[0].trim()).filter(x => x && x.length < 26).slice(0, 3);
+      const grams = (byN(R.n).g2 || []).map(g => g.p).filter(x => x && x.length < 26).slice(0, 3);
       cur = `<div class="msg me"><div class="bubble blank">${R.shown ? esc(l.t) : (R.heard ? esc(R.heard) : `<span class="hand" style="color:var(--rosed)">${hintFor(l.t)}</span>`)}</div></div>
       ${R.score != null ? `<div class="fb ${R.score >= .6 ? 'good' : 'bad'}">${R.score >= .8 ? 'すごい！ Spot on.' : R.score >= .6 ? 'Close enough — nice.' : 'Not quite — compare with the line.'} <b>${Math.round(R.score * 100)}%</b>${R.shown ? '' : ''}<div style="margin-top:4px">${esc(l.t)}</div></div>` : ''}
       <div style="font-size:12px;color:var(--mut);text-align:right;margin-top:4px">Your line — say it out loud${grams.length ? ' · ' + grams.map(esc).join(' · ') : ''}</div>
