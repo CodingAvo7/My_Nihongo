@@ -214,7 +214,7 @@ const sayBtn = t => `<button class="chip" style="padding:6px 10px" aria-label="P
 
 // ---------- router
 let V = { name: 'home' };
-function go(name, extra) { stopAudio(); V = Object.assign({ name }, extra || {}); render(); window.scrollTo(0, 0); }
+function go(name, extra) { stopAudio(); if (name === 'ask' || name === 'settings' || name === 'home') closeAsk(); V = Object.assign({ name }, extra || {}); render(); window.scrollTo(0, 0); }
 function render() {
   const f = VIEWS[V.name] || VIEWS.home;
   $('#app').innerHTML = f();
@@ -225,6 +225,11 @@ function render() {
   let tp = $('#trpill'); if (!tp) { tp = document.createElement('button'); tp.id = 'trpill'; tp.onclick = toggleAutoTr; document.body.appendChild(tp); }
   tp.className = 'trpill' + (pill ? '' : ' hide') + (S.settings.autoTr ? ' on' : '');
   tp.textContent = tr('Translate: ', 'Dịch: ') + (S.settings.autoTr ? tr('on', 'bật') : tr('off', 'tắt'));
+  let ab = $('#askbtn'); if (!ab) { ab = document.createElement('button'); ab.id = 'askbtn'; ab.className = 'askbtn'; ab.onclick = openAsk; document.body.appendChild(ab); }
+  ab.className = 'askbtn' + (['lesson', 'drops', 'jar', 'remix'].includes(V.name) && !AK.open ? '' : ' hide');
+  ab.innerHTML = ST.hachi(26) + '<span>' + tr('Ask Hachi', 'Hỏi Hachi') + '</span>';
+  if (V.name !== 'ask' && TK.listening) stopTalk();
+  if (AK.open) drawAsk();
   fillTr();
   if (V.after) { const a = V.after; V.after = null; a(); }
 }
@@ -683,25 +688,79 @@ function jarRate(ok) {
   render();
 }
 
-// ================= ASK HACHI
-let AK = { msgs: [], input: '', busy: false, ctx: 0 };
-function askAbout(n) { AK.ctx = n; go('ask'); }
-VIEWS.ask = () => {
-  const L = byN(AK.ctx || todaysLesson().n);
-  return `<div class="top">${backBtn()}<h2>Ask Hachi</h2><div class="badge">L${L.n}</div></div>
-  <div class="pad"><div class="card row" style="padding:12px 14px">${ST.hachi(44)}<div style="font-size:13px;line-height:1.5">わん！ ${tr('Ask me anything — grammar, a word, why a sentence works. I answer in English.', 'Hỏi gì cũng được — ngữ pháp, từ vựng, vì sao câu này đúng. Mình trả lời bằng tiếng Việt.')}</div></div>
-  <div style="margin-top:12px">${AK.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg"><div style="flex:none">${ST.hachi(32)}</div><div class="bubble" style="white-space:pre-wrap;max-width:300px">${esc(m.text)}</div></div>`).join('')}${AK.busy ? '<div style="text-align:center"><span class="spinner"></span></div>' : ''}</div>
-  ${!AK.msgs.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${[`What's the difference in L${L.n}: ${L.title.split('・')[0]}?`, 'ようです vs そうです vs らしい?', 'When do I use 謙譲語 at work?'].map(q => `<button class="chip" onclick="AK.input=${JSON.stringify(q).replace(/"/g, '&quot;')};askSend()">${esc(q)}</button>`).join('')}</div>` : ''}
-  <textarea class="inp" id="akin" rows="2" placeholder="Type your question…" style="margin-top:12px" oninput="AK.input=this.value">${esc(AK.input)}</textarea>
-  <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" onclick="askSend()">Ask</button></div></div>`;
-};
+// ================= ASK HACHI (a sheet over any screen, so the lesson stays visible)
+let AK = { msgs: [], input: '', busy: false, ctx: 0, open: false };
+function lessonCtx() {
+  const L = byN(V.n || AK.ctx || todaysLesson().n);
+  let here = '';
+  if (V.name === 'lesson' && V.step === 'A' && RUN && RUN.lines[RUN.mode === 'listen' ? Math.max(RUN.pi, 0) : RUN.i]) { const l = RUN.lines[RUN.mode === 'listen' ? Math.max(RUN.pi, 0) : RUN.i]; here = `She is on the 会話, line: ${l.s}：${l.t}`; }
+  if (V.name === 'lesson' && V.step === 'B' && BS && BS.items[BS.i]) { const it = BS.items[BS.i], d = L.drills[it.di]; here = `She is on a drill. Pattern: ${d.cue} → ${d.ans}. Cue: ${it.cue}`; }
+  if (V.name === 'lesson' && V.step === 'C' && RUN && RUN.kind === 'C') here = `She is doing a 練習C errand: ${RUN.lines.map(l => l.s + '：' + l.t).join(' / ')}`;
+  return `Lesson ${L.n}: ${L.title}. Grammar: ${L.grammar.join(' / ')}. ${here}`;
+}
+function askAbout(n) { AK.ctx = n; openAsk(); }
+function openAsk() { AK.open = true; drawAsk(); }
+function closeAsk() { AK.open = false; const x = $('#asksheet'); if (x) x.remove(); }
+function drawAsk() {
+  let box = $('#asksheet');
+  if (!AK.open) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement('div'); box.id = 'asksheet'; box.className = 'asksheet'; document.body.appendChild(box); }
+  const L = byN(V.n || AK.ctx || todaysLesson().n);
+  const sugg = [tr(`Explain this line`, `Giải thích câu này`), tr(`Why this form here?`, `Sao lại dùng thể này?`), tr(`Give me 2 more examples`, `Cho mình thêm 2 ví dụ`)];
+  box.innerHTML = `<div class="between" style="margin-bottom:8px"><div class="row" style="gap:8px">${ST.hachi(30)}<b>${tr('Ask Hachi', 'Hỏi Hachi')}</b><span class="chip pink" style="font-size:11px;padding:3px 8px">L${L.n}</span></div><button class="icon" style="width:36px;height:36px" aria-label="Close" onclick="closeAsk()">✕</button></div>
+    <div class="askmsgs" id="askmsgs">${AK.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg"><div class="bubble" style="white-space:pre-wrap;max-width:100%">${jp(m.text)}</div></div>`).join('') || `<div style="font-size:13px;color:var(--mut)">${tr('Ask about anything on this screen — I can see which lesson and line you are on.', 'Hỏi bất cứ điều gì trên màn hình này — mình biết bạn đang ở bài và câu nào.')}</div>`}${AK.busy ? '<div style="text-align:center"><span class="spinner"></span></div>' : ''}</div>
+    ${!AK.msgs.length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin:8px 0">${sugg.map(q => `<button class="chip" onclick="AK.input=${esc(JSON.stringify(q))};askSend()">${esc(q)}</button>`).join('')}</div>` : ''}
+    <div class="row" style="margin-top:8px"><textarea class="inp" id="akin" rows="1" placeholder="${tr('Type your question…', 'Gõ câu hỏi…')}" oninput="AK.input=this.value">${esc(AK.input)}</textarea><button class="btn sm" onclick="askSend()">${tr('Ask', 'Hỏi')}</button></div>`;
+  const m = $('#askmsgs'); if (m) m.scrollTop = m.scrollHeight;
+}
 async function askSend() {
   if (!AK.input.trim()) return;
-  const L = byN(AK.ctx || todaysLesson().n);
-  AK.msgs.push({ role: 'me', text: AK.input.trim() }); AK.input = ''; AK.busy = true; render();
-  try { const j = await api('ask', { messages: AK.msgs, context: `Lesson ${L.n}: ${L.title}. ${L.grammar.join(' / ')}` }); AK.msgs.push({ role: 'ai', text: j.reply }); }
+  AK.msgs.push({ role: 'me', text: AK.input.trim() }); AK.input = ''; AK.busy = true; drawAsk();
+  try { const j = await api('ask', { messages: AK.msgs, context: lessonCtx() }); AK.msgs.push({ role: 'ai', text: j.reply }); }
   catch (e) { AK.msgs.push({ role: 'ai', text: '（' + e.message + '）' }); }
-  AK.busy = false; render();
+  AK.busy = false; drawAsk();
+}
+
+// ================= TALK WITH HACHI (spoken practice: you speak → Claude replies → ElevenLabs voice → it listens again)
+let TK = { msgs: [], topic: 'lesson', busy: false, listening: false, auto: true, heard: '', err: '' };
+VIEWS.ask = () => {
+  const L = todaysLesson();
+  const topics = [['lesson', tr(`Today's lesson (L${L.n})`, `Bài hôm nay (L${L.n})`)], ['day', tr('My day', 'Một ngày của mình')], ['family', tr('Family & weekend', 'Gia đình & cuối tuần')], ['work', tr('Work in Singapore', 'Công việc ở Singapore')]];
+  return `<div class="top">${backBtn()}<h2>${tr('Talk with Hachi', 'Nói chuyện với Hachi')}</h2><button class="badge" style="border:none" onclick="openAsk()">${tr('Type a question', 'Hỏi bằng chữ')}</button></div>
+  <div class="pad">
+    <div class="row" style="flex-wrap:wrap;gap:6px">${topics.map(([k, l]) => `<button class="chip ${TK.topic === k ? 'on' : ''}" onclick="TK.topic='${k}';TK.msgs=[];stopTalk();render()">${l}</button>`).join('')}</div>
+    <div style="margin-top:12px" id="tkmsgs">${TK.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${jp(m.text)}</div></div>` : `<div class="msg"><div style="flex:none">${ST.hachi(32)}</div><div><div class="bubble" onclick="say(${esc(JSON.stringify(m.text))})">${jt(m.text)}</div>${m.tip ? `<div class="fb good" style="margin-top:6px">${esc(m.tip)}</div>` : ''}</div></div>`).join('') || `<div class="card row" style="padding:14px">${ST.hachi(48)}<div style="font-size:14px;line-height:1.55">${tr('Tap the mic and Hachi starts the conversation in Japanese. Answer out loud; he listens again after each reply and gives a short tip when something could be better.', 'Chạm mic để Hachi bắt đầu nói chuyện bằng tiếng Nhật. Bạn trả lời thành tiếng; sau mỗi câu Hachi sẽ nghe tiếp và góp ý ngắn nếu cần.')}</div></div>`}
+    ${TK.heard ? `<div class="msg me"><div class="bubble blank">${esc(TK.heard)}</div></div>` : ''}
+    ${TK.busy ? '<div style="text-align:center;margin:8px"><span class="spinner"></span></div>' : ''}${TK.err ? `<div class="fb bad">${esc(TK.err)}</div>` : ''}</div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:16px">
+      <button class="mic ${TK.listening ? 'rec' : ''}" aria-label="Talk" onclick="talkTap()">${ICO.mic}</button>
+      <div style="font-size:13px;color:var(--mut)">${TK.listening ? tr('Listening… speak now', 'Đang nghe… nói đi') : TK.busy ? tr('Hachi is thinking…', 'Hachi đang nghĩ…') : tr('Tap to talk', 'Chạm để nói')}</div>
+      <div class="row"><button class="chip ${TK.auto ? 'on' : ''}" onclick="TK.auto=!TK.auto;render()">${tr('Hands-free', 'Rảnh tay')}: ${TK.auto ? tr('on', 'bật') : tr('off', 'tắt')}</button>${TK.msgs.length ? `<button class="chip" onclick="TK.msgs=[];stopTalk();render()">${tr('New chat', 'Cuộc mới')}</button>` : ''}</div>
+    </div>
+  </div>`;
+};
+function stopTalk() { TK.listening = false; TK.heard = ''; if (rec) { try { rec.abort(); } catch (e) {} } stopAudio(); }
+function talkTap() {
+  if (TK.listening) { stopTalk(); render(); return; }
+  if (!TK.msgs.length) return talkSend(true);
+  talkListen();
+}
+function talkListen() {
+  if (V.name !== 'ask') return;
+  TK.heard = ''; TK.listening = true; render();
+  const ok = listen((t, fin) => { TK.heard = t; if (fin) { TK.listening = false; talkSend(false); } else render(); });
+  if (!ok) { TK.listening = false; render(); }
+}
+async function talkSend(first) {
+  const L = todaysLesson();
+  if (!first) { if (!TK.heard.trim()) { render(); return; } TK.msgs.push({ role: 'me', text: TK.heard.trim() }); TK.heard = ''; }
+  TK.busy = true; TK.err = ''; render();
+  try {
+    const j = await api('talk', { topic: TK.topic, lesson: L.n, title: L.title, grammar: L.grammar.join(' / '), messages: TK.msgs });
+    TK.msgs.push({ role: 'ai', text: j.reply, tip: j.tip }); TK.busy = false; render();
+    window.scrollTo(0, document.body.scrollHeight);
+    say(j.reply, () => { if (TK.auto && V.name === 'ask' && !TK.busy) setTimeout(talkListen, 250); });
+  } catch (e) { TK.busy = false; TK.err = e.message; render(); }
 }
 
 // ================= SETTINGS

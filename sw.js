@@ -1,5 +1,5 @@
 // Network first, cache as fallback, so the app opens offline but always gets updates.
-const C = 'mynihongo-v4';
+const C = 'mynihongo-v5';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

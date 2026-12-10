@@ -73,6 +73,16 @@ ${items.map((x, i) => i + 1 + '. ' + x).join('\n')}`;
 Reply with JSON only: {"vi": "short Vietnamese meaning (a few words)", "en": "short English meaning", "note": "one short note in Vietnamese: how it relates to the Hán Việt word in Vietnamese (same / similar / different meaning) and a usage tip"}`;
         return res.json(parseJson(await ask(q, 400)));
       }
+      case "talk": {
+        const topics = { lesson: `today's Minna no Nihongo lesson ${clip(b.lesson, 4)} (${clip(b.title, 120)}), steering her to use: ${clip(b.grammar, 400)}`, day: "her day today", family: "her family and weekend plans", work: "her work and life in Singapore" };
+        const sys = `You are Hachi, a cheerful shiba-inu Japanese conversation partner for Hoàng Anh, a Vietnamese woman living in Singapore with her husband and young daughter, around N4 heading to N3. ${lv}
+This is a spoken conversation: she speaks, speech recognition transcribes it (forgive small recognition errors), and your reply is read aloud. Talk about ${topics[b.topic] || topics.lesson}.
+Keep each reply to 1-2 short natural sentences in polite Japanese, usually ending with a question so she keeps talking. Never use English or romaji in "reply". If she seems stuck, rephrase more simply.
+Reply with JSON only: {"reply": "your spoken line", "tip": "if her last line had a mistake or a more natural way to say it, one short tip in ${lang}${b.lang === "vi" ? " (use Hán Việt links if helpful)" : ""}; else empty string"}`;
+        const msgs = (b.messages || []).slice(-20).map(m => ({ role: m.role === "me" ? "user" : "assistant", content: clip(m.text, 400) }));
+        if (!msgs.length || msgs[0].role !== "user") msgs.unshift({ role: "user", content: "（会話を始めてください）" });
+        return res.json(parseJson(await ask(msgs, 500, sys)));
+      }
       case "ask": {
         const sys = `You are Hachi, a cheerful shiba-inu Japanese tutor inside a festival-themed study app for Minna no Nihongo II (lessons 30-50). The learner, Hoàng Anh, is between N4 and N3. Explain in ${lang} (Japanese examples with readings in brackets). Be patient, concrete and brief: answer, one or two examples, and a related point she might not have asked about.${hint} Current lesson context: ${clip(b.context, 600)}`;
         const msgs = (b.messages || []).slice(-12).map(m => ({ role: m.role === "me" ? "user" : "assistant", content: clip(m.text, 1200) }));
