@@ -1,0 +1,55 @@
+name: Make audio (ElevenLabs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      voice_id:
+        description: ElevenLabs voice ID (a native Japanese voice from the Voice Library)
+        required: true
+        default: rjHMioMSP8BHr6XxrcF8
+      voice_id_b:
+        description: Optional second voice for the other speaker in each 会話
+        required: false
+        default: ''
+      speed:
+        description: Speaking speed (0.7 = slowest, 1.0 = normal)
+        required: false
+        default: '0.8'
+      only:
+        description: Leave empty for everything, or type kaiwa for the dialogues only
+        required: false
+        default: ''
+      model_id:
+        description: ElevenLabs model
+        required: false
+        default: eleven_multilingual_v2
+
+permissions:
+  contents: write
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: List lines
+        run: node tools/texts.mjs
+      - name: Generate clips
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          VOICE_ID: ${{ inputs.voice_id }}
+          VOICE_ID_B: ${{ inputs.voice_id_b }}
+          SPEED: ${{ inputs.speed }}
+          ONLY: ${{ inputs.only }}
+          MODEL_ID: ${{ inputs.model_id }}
+        run: node tools/eleven.mjs
+      - name: Commit
+        run: |
+          git config user.name "Claude"
+          git config user.email "noreply@anthropic.com"
+          git add -A audio index.html tools/audio-texts.json tools/audio-voice.json
+          git diff --cached --quiet || git commit -m "Audio: ElevenLabs (voice ${{ inputs.voice_id }}, speed ${{ inputs.speed }})"
+          git pull --rebase origin main && git push

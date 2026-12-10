@@ -1,0 +1,83 @@
+import { checkPass, ask, parseJson } from "./_anthropic.js";
+
+// One endpoint for every AI feature. body.mode picks the job.
+const LANGS = { en: "English", vi: "Vietnamese" };
+const clip = (s, n) => String(s ?? "").slice(0, n);
+
+function level(d) {
+  return d === 0 ? "Keep Japanese simple (N4) and explanations gentle."
+    : d === 2 ? "Push a little: natural N3-level Japanese, fewer hints."
+    : "Natural N4 Japanese with the odd N3 touch.";
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
+  if (!checkPass(req, res)) return;
+  const b = req.body || {};
+  const lang = LANGS[b.lang] || "English";
+  const lv = level(Number(b.diff ?? 1));
+  try {
+    switch (b.mode) {
+      case "check": {
+        // A drill answer. Guridori-style: always explain why, even when it is right.
+        const q = `You are Hachi, a cheerful shiba-inu Japanese tutor. The learner (around N4, Minna no Nihongo II, lesson ${clip(b.lesson, 4)}) is practising: ${clip(b.grammar, 500)}.
+Pattern example: "${clip(b.exCue, 200)}" → "${clip(b.exAns, 300)}"
+Cue they transformed: "${clip(b.cue, 300)}"
+Their answer (may come from speech recognition, so ignore small kanji/kana or punctuation differences): "${clip(b.answer, 400)}"
+Reply with JSON only: {"ok": true if the answer correctly follows the pattern with natural Japanese, "model": "the model answer following the pattern exactly", "kana": "reading of the model answer in hiragana", "english": "English translation of the model answer", "why": ["2-3 short notes in ${lang}: why the model works (even if they were right), the key form change, and one related tip or common confusion"]}`;
+        return res.json(parseJson(await ask(q, 900)));
+      }
+      case "free": {
+        // Their own sentence with a target pattern, or a picture description.
+        const content = [];
+        if (b.image) content.push({ type: "image", source: { type: "url", url: clip(b.image, 500) } });
+        content.push({ type: "text", text: `You are Hachi, a cheerful shiba-inu Japanese tutor. ${lv}
+Task the learner was given: ${clip(b.task, 400)}
+Target grammar: ${clip(b.grammar, 400)}
+Their Japanese (may come from speech recognition): "${clip(b.answer, 500)}"
+Reply with JSON only: {"ok": true if natural and correct, "corrected": "natural corrected version (keep theirs if already good)", "kana": "hiragana reading of corrected", "english": "English meaning", "why": ["2-3 short notes in ${lang}: what works, what was fixed and why, one similar word or nuance worth knowing"]}` });
+        return res.json(parseJson(await ask(content, 900)));
+      }
+      case "adapt": {
+        // Swap a 練習C dialogue's ① ② details into the dialogue.
+        const q = `Here is a short Japanese textbook dialogue (Minna no Nihongo 練習C) between A and B:
+${(b.lines || []).map(l => clip(l.s, 4) + "：" + clip(l.t, 200)).join("\n")}
+Rewrite it using these replacement details (the book marks the swappable parts ① ② ③): ${clip(b.sub, 200)}
+Keep everything else the same, adjust verb forms so it is natural. Also give a one-line English scene title for a "day in Japan" planner.
+Reply with JSON only: {"title": "...", "lines": [{"s": "A", "t": "..."}, {"s": "B", "t": "..."}]}`;
+        return res.json(parseJson(await ask(q, 900)));
+      }
+      case "remix": {
+        // Role-play the lesson's 会話 set in her life in Singapore.
+        const sys = `You are role-playing in Japanese with a learner called Hoàng Anh, who lives in Singapore with her family. ${lv}
+Scene: a remix of Minna no Nihongo lesson ${clip(b.lesson, 4)}'s conversation "${clip(b.title, 120)}", moved into her life in Singapore (${clip(b.setting, 80) || "her flat, office or daughter's preschool"}).
+Use and nudge her to use: ${clip(b.grammar, 500)}.
+You play ${clip(b.partner, 30) || "a Japanese friend"}. Keep each turn to 1-2 short sentences, polite style unless the scene is casual. Never switch to English in "reply".
+Reply with JSON only: {"reply": "your next line in Japanese", "english": "its English meaning", "tip": "if her last line had a mistake or could use the target grammar better, one short tip in ${lang}; else empty string"}`;
+        const msgs = (b.messages || []).slice(-16).map(m => ({ role: m.role === "me" ? "user" : "assistant", content: clip(m.text, 400) }));
+        if (!msgs.length || msgs[0].role !== "user") msgs.unshift({ role: "user", content: "（始めてください）" });
+        return res.json(parseJson(await ask(msgs, 700, sys)));
+      }
+      case "ask": {
+        const sys = `You are Hachi, a cheerful shiba-inu Japanese tutor inside a festival-themed study app for Minna no Nihongo II (lessons 30-50). The learner, Hoàng Anh, is between N4 and N3. Explain in ${lang} (Japanese examples with readings in brackets). Be patient, concrete and brief: answer, one or two examples, and a related point she might not have asked about. Current lesson context: ${clip(b.context, 600)}`;
+        const msgs = (b.messages || []).slice(-12).map(m => ({ role: m.role === "me" ? "user" : "assistant", content: clip(m.text, 1200) }));
+        return res.json({ reply: await ask(msgs, 900, sys) });
+      }
+      case "snap": {
+        // Photo of a handout or page → quick drops.
+        const img = String(b.image || "");
+        const m = img.match(/^data:(image\/[a-z]+);base64,(.+)$/);
+        if (!m || img.length > 7_000_000) return res.status(400).json({ error: "Send one photo (under 5 MB)." });
+        const content = [
+          { type: "image", source: { type: "base64", media_type: m[1], data: m[2] } },
+          { type: "text", text: `Turn this Japanese study material into 6 quick practice "drops" for an N4 learner. Mix the formats: "word" (a key word), "qa" (a question to answer in Japanese), "make" (make a sentence with a pattern on the page). Reply with JSON only: {"title": "short title", "drops": [{"type": "word"|"qa"|"make", "prompt": "what to show (Japanese)", "hint": "short hint in ${lang}", "answer": "model answer or reading+meaning", "why": "one short note in ${lang}"}]}` }
+        ];
+        return res.json(parseJson(await ask(content, 1800)));
+      }
+      default:
+        return res.status(400).json({ error: "Unknown mode" });
+    }
+  } catch (e) {
+    res.status(e.status && e.status < 600 ? e.status : 500).json({ error: e.message || "Failed" });
+  }
+}
