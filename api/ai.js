@@ -16,6 +16,7 @@ export default async function handler(req, res) {
   const b = req.body || {};
   const lang = LANGS[b.lang] || "English";
   const lv = level(Number(b.diff ?? 1));
+  const hint = b.lang === "vi" ? " The learner is Vietnamese: where it helps, point out the Hán Việt reading or a Vietnamese word with the same root (e.g. 準備 = chuẩn bị), and how usage differs." : "";
   try {
     switch (b.mode) {
       case "check": {
@@ -24,6 +25,7 @@ export default async function handler(req, res) {
 Pattern example: "${clip(b.exCue, 200)}" → "${clip(b.exAns, 300)}"
 Cue they transformed: "${clip(b.cue, 300)}"
 Their answer (may come from speech recognition, so ignore small kanji/kana or punctuation differences): "${clip(b.answer, 400)}"
+${hint}
 Reply with JSON only: {"ok": true if the answer correctly follows the pattern with natural Japanese, "model": "the model answer following the pattern exactly", "kana": "reading of the model answer in hiragana", "english": "English translation of the model answer", "why": ["2-3 short notes in ${lang}: why the model works (even if they were right), the key form change, and one related tip or common confusion"]}`;
         return res.json(parseJson(await ask(q, 900)));
       }
@@ -35,6 +37,7 @@ Reply with JSON only: {"ok": true if the answer correctly follows the pattern wi
 Task the learner was given: ${clip(b.task, 400)}
 Target grammar: ${clip(b.grammar, 400)}
 Their Japanese (may come from speech recognition): "${clip(b.answer, 500)}"
+${hint}
 Reply with JSON only: {"ok": true if natural and correct, "corrected": "natural corrected version (keep theirs if already good)", "kana": "hiragana reading of corrected", "english": "English meaning", "why": ["2-3 short notes in ${lang}: what works, what was fixed and why, one similar word or nuance worth knowing"]}` });
         return res.json(parseJson(await ask(content, 900)));
       }
@@ -58,8 +61,13 @@ Reply with JSON only: {"reply": "your next line in Japanese", "english": "its En
         if (!msgs.length || msgs[0].role !== "user") msgs.unshift({ role: "user", content: "（始めてください）" });
         return res.json(parseJson(await ask(msgs, 700, sys)));
       }
+      case "word": {
+        const q = `Japanese word "${clip(b.word, 30)}" (dictionary form ${clip(b.lemma, 30)}, reading ${clip(b.reading, 40)}, Hán Việt ${clip(b.hv, 60)}).
+Reply with JSON only: {"vi": "short Vietnamese meaning (a few words)", "en": "short English meaning", "note": "one short note in Vietnamese: how it relates to the Hán Việt word in Vietnamese (same / similar / different meaning) and a usage tip"}`;
+        return res.json(parseJson(await ask(q, 400)));
+      }
       case "ask": {
-        const sys = `You are Hachi, a cheerful shiba-inu Japanese tutor inside a festival-themed study app for Minna no Nihongo II (lessons 30-50). The learner, Hoàng Anh, is between N4 and N3. Explain in ${lang} (Japanese examples with readings in brackets). Be patient, concrete and brief: answer, one or two examples, and a related point she might not have asked about. Current lesson context: ${clip(b.context, 600)}`;
+        const sys = `You are Hachi, a cheerful shiba-inu Japanese tutor inside a festival-themed study app for Minna no Nihongo II (lessons 30-50). The learner, Hoàng Anh, is between N4 and N3. Explain in ${lang} (Japanese examples with readings in brackets). Be patient, concrete and brief: answer, one or two examples, and a related point she might not have asked about.${hint} Current lesson context: ${clip(b.context, 600)}`;
         const msgs = (b.messages || []).slice(-12).map(m => ({ role: m.role === "me" ? "user" : "assistant", content: clip(m.text, 1200) }));
         return res.json({ reply: await ask(msgs, 900, sys) });
       }

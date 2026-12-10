@@ -13,9 +13,12 @@ const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return 
 
 // ---------- state
 const LSK = 'mynihongo.v1';
-const DEF = { settings: { lang: 'en', diff: 1, slow: false, pass: '', times: ['08:30', '12:30', '21:00'], remind: false }, prog: {}, jar: [], streak: { last: '', count: 0 }, today: { date: '', n: 0 }, drops: { last: 0, queue: [], fmtLast: '' }, custom: [], cache: {} };
+const DEF = { settings: { lang: 'vi', diff: 1, slow: false, pass: '', times: ['08:30', '12:30', '21:00'], remind: false }, prog: {}, jar: [], streak: { last: '', count: 0 }, today: { date: '', n: 0 }, drops: { last: 0, queue: [], fmtLast: '' }, custom: [], cache: {} };
 let S;
 try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(LSK) || '{}')); S.settings = Object.assign({}, DEF.settings, S.settings); } catch (e) { S = structuredClone(DEF); }
+if (!S.settings.viSet) { S.settings.lang = 'vi'; S.settings.viSet = 1; }
+const VI = () => S.settings.lang === 'vi';
+const tr = (en, vi) => VI() ? vi : en;
 const save = () => { try { localStorage.setItem(LSK, JSON.stringify(S)); } catch (e) {} };
 const P = n => (S.prog[n] = S.prog[n] || { A: '', B: '', C: '', cdone: [] });
 
@@ -52,6 +55,47 @@ function sim(a, b) {
   return 1 - d[m][n] / Math.max(m, n);
 }
 
+// ---------- tappable kanji words (readings, Hán Việt, meanings)
+const WORDS = window.WORDS || {}, HV = window.HV || {};
+const VOC = {}; LES.forEach(l => l.vocab.forEach(v => { if (!VOC[v.w]) VOC[v.w] = v; }));
+const WRE = new RegExp(Object.keys(WORDS).sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).concat('[\u4e00-\u9fff々]+').join('|'), 'g');
+function jp(t) {
+  t = String(t ?? ''); let out = '', last = 0;
+  t.replace(WRE, (m, off) => { out += esc(t.slice(last, off)) + `<span class="w" data-w="${esc(m)}">${esc(m)}</span>`; last = off + m.length; return m; });
+  return out + esc(t.slice(last));
+}
+const hvOf = s => [...String(s)].filter(c => /[\u4e00-\u9fff]/.test(c)).map(c => HV[c] || '?').join(' ');
+document.addEventListener('click', e => { const w = e.target.closest && e.target.closest('.w'); if (w) { e.stopPropagation(); e.preventDefault(); openWord(w.dataset.w); } }, true);
+async function openWord(s) {
+  const d = WORDS[s] || { r: '', l: s, lr: '', hv: hvOf(s), en: '' };
+  const v = VOC[d.l] || VOC[s] || null;
+  const reading = d.lr || d.r || (v && v.r) || '';
+  const hv = (d.hv || hvOf(d.l)).toUpperCase();
+  const ck = 'w:' + d.l;
+  const box = document.createElement('div'); box.className = 'sheet'; box.onclick = ev => { if (ev.target === box) box.remove(); };
+  const draw = (ai, busy) => {
+    const mean = v ? (VI() ? v.vi : v.e) : ai ? (VI() ? ai.vi : ai.en) : '';
+    box.innerHTML = `<div class="in">
+      <div class="between"><div><div style="font-size:34px;font-weight:900;line-height:1.2">${esc(s)}</div><div style="font-size:16px;color:var(--rosed);font-weight:700">${esc(d.r || reading)}</div></div>
+        <div class="row">${sayBtn(d.r || reading || s)}<button class="icon" aria-label="Close" onclick="this.closest('.sheet').remove()">✕</button></div></div>
+      ${d.l !== s ? `<div style="font-size:13px;color:var(--mut);margin-top:6px">${tr('Dictionary form', 'Thể từ điển')}: <b style="color:var(--ink)">${esc(d.l)}</b> ${esc(d.lr || '')}</div>` : ''}
+      <div class="lbl">HÁN VIỆT</div><div style="font-size:20px;font-weight:900;letter-spacing:.04em;color:var(--lavd)">${esc(hv)}</div>
+      <div class="lbl">${tr('MEANING', 'NGHĨA')}</div>
+      <div style="font-size:16px;line-height:1.5">${mean ? esc(mean) : busy ? '<span class="spinner"></span>' : esc(VI() ? '' : d.en)}</div>
+      ${ai && ai.note ? `<div class="gnote">${esc(ai.note)}</div>` : ''}
+      ${VI() && d.en ? `<div class="en" style="margin-top:6px">EN: ${esc(d.en)}</div>` : ''}
+      <div class="row" style="margin-top:14px"><button class="btn soft sm" onclick="jarAdd({type:'word',n:0,q:${esc(JSON.stringify(s))},a:${esc(JSON.stringify((d.r || reading) + ' · ' + (mean || d.en)))}});toast('${tr('Added to the jar', 'Đã bỏ vào bình')}')">+ ${tr('Jar', 'Bình')}</button></div>
+    </div>`;
+  };
+  document.body.appendChild(box);
+  const cached = S.cache[ck];
+  draw(cached, !v && !cached && VI());
+  if (!v && !cached && VI()) {
+    try { const j = await api('word', { word: s, lemma: d.l, reading, hv }); S.cache[ck] = j; save(); if (box.isConnected) draw(j); }
+    catch (e) { if (box.isConnected) draw({ vi: d.en ? d.en : '（' + e.message + '）' }); }
+  }
+}
+
 // ---------- audio (ElevenLabs clip if present, else device voice)
 let jaVoice = null, aEl = null;
 function pickVoice() { try { const vs = speechSynthesis.getVoices(); jaVoice = vs.find(v => /ja[-_]JP/i.test(v.lang) && /Kyoko|O-ren|Google|Siri/i.test(v.name)) || vs.find(v => /^ja/i.test(v.lang)) || null; } catch (e) {} }
@@ -85,7 +129,8 @@ function listen(onText) {
 }
 
 // ---------- stickers (simple original drawings)
-const ST = {
+const ic = (n, s = 32, st = '') => `<img src="img/i/${n}.png" width="${s}" height="${s}" alt="" style="object-fit:contain;flex:none;${st}">`;
+const ST0 = {
   lantern: (s = 30) => `<svg width="${s}" height="${s * 1.3}" viewBox="0 0 30 40" aria-hidden="true"><rect x="10" y="1" width="10" height="4" rx="1" fill="#3B2E3A"/><ellipse cx="15" cy="20" rx="12" ry="14" fill="#E06B8F"/><path d="M4 14h22M3 20h24M4 26h22" stroke="#F7B3C6" stroke-width="1.4"/><text x="15" y="23" font-size="8" text-anchor="middle" fill="#fff" font-weight="700">祭</text><rect x="10" y="33" width="10" height="4" rx="1" fill="#3B2E3A"/></svg>`,
   goldfish: (s = 44) => `<svg width="${s}" height="${s * .7}" viewBox="0 0 40 28" aria-hidden="true"><path d="M26 14c6-8 12-10 13-6-2 3-2 9 0 12-1 4-7 2-13-6z" fill="#F7A28B"/><ellipse cx="16" cy="14" rx="13" ry="9" fill="#F0705A"/><circle cx="9" cy="12" r="1.8" fill="#3B2E3A"/></svg>`,
   kakigori: (s = 38) => `<svg width="${s}" height="${s}" viewBox="0 0 34 34" aria-hidden="true"><path d="M5 15c0-9 24-9 24 0z" fill="#F7B3C6"/><path d="M5 15h24l-4 15H9z" fill="#DCEFFB" stroke="#8BB8D6"/><text x="17" y="26" font-size="8" text-anchor="middle" fill="#E06B8F" font-weight="900">氷</text></svg>`,
@@ -93,6 +138,11 @@ const ST = {
   torii: (s = 28) => `<svg width="${s}" height="${s}" viewBox="0 0 36 36" aria-hidden="true"><path d="M2 6q16-4 32 0v4H2z" fill="#E0505A"/><rect x="5" y="13" width="26" height="3" fill="#E0505A"/><rect x="8" y="9" width="3.5" height="26" fill="#E0505A"/><rect x="24.5" y="9" width="3.5" height="26" fill="#E0505A"/></svg>`,
   uchiwa: (s = 28) => `<svg width="${s}" height="${s * 1.3}" viewBox="0 0 34 44" aria-hidden="true"><circle cx="17" cy="15" r="14" fill="#3D4F8C"/><text x="17" y="19" font-size="10" text-anchor="middle" fill="#fff" font-weight="900">祭</text><rect x="15" y="28" width="4" height="15" rx="2" fill="#C9A26B"/></svg>`,
   hachi: (s = 40) => `<svg width="${s}" height="${s}" viewBox="0 0 40 40" aria-hidden="true"><path d="M7 14L9 3l9 7zM33 14L31 3l-9 7z" fill="#E59A4C"/><circle cx="20" cy="22" r="15" fill="#F0A85A"/><ellipse cx="20" cy="27" rx="10" ry="8" fill="#FFF3E2"/><circle cx="14" cy="20" r="2" fill="#3B2E3A"/><circle cx="26" cy="20" r="2" fill="#3B2E3A"/><ellipse cx="20" cy="25" rx="2.6" ry="1.8" fill="#3B2E3A"/><path d="M17 28q3 3 6 0" stroke="#3B2E3A" fill="none" stroke-width="1.3"/><path d="M5 12q15-6 30 0" stroke="#fff" stroke-width="3" fill="none"/><circle cx="12" cy="10.5" r="1.6" fill="#E06B8F"/></svg>`
+};
+const ST = {
+  lantern: (s = 30) => ic('sakura', s * 1.2), goldfish: (s = 44) => ic('goldfish', s), kakigori: (s = 38) => ic('kakigori', s),
+  furin: (s = 26) => ic('furin', s * 1.3), torii: (s = 28) => ic('happi', s * 1.1), uchiwa: (s = 28) => ic('uchiwa', s),
+  hachi: (s = 40) => `<img src="img/icon192.png" width="${s}" height="${s}" alt="Hachi" style="border-radius:50%;flex:none">`
 };
 const SCAL = c => `<svg class="scallop" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10 Q5 0 10 10 Q15 0 20 10 Q25 0 30 10 Q35 0 40 10 Q45 0 50 10 Q55 0 60 10 Q65 0 70 10 Q75 0 80 10 Q85 0 90 10 Q95 0 100 10Z" fill="${c}"/></svg>`;
 const ICO = {
@@ -118,7 +168,7 @@ function render() {
   const f = VIEWS[V.name] || VIEWS.home;
   $('#app').innerHTML = f();
   const tab = { home: 'home', lesson: 'home', remix: 'home', drops: 'drops', jar: 'jar', ask: 'ask', settings: 'settings' }[V.name];
-  $('#nav').innerHTML = [['home', 'ホーム', ICO.home], ['drops', '屋台', ICO.drop], ['jar', '瓶', ICO.jar], ['ask', 'ハチ', ICO.ask], ['settings', '設定', ICO.gear]]
+  $('#nav').innerHTML = [['home', 'ホーム', ic('lantern', 30)], ['drops', '屋台', ic('stall', 30)], ['jar', '瓶', ic('goldfish', 30)], ['ask', 'ハチ', ST.hachi(30)], ['settings', '設定', ic('uchiwa', 30)]]
     .map(([k, l, i]) => `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')" aria-label="${l}">${i}<span>${l}</span></button>`).join('');
   if (V.after) { const a = V.after; V.after = null; a(); }
 }
@@ -132,7 +182,7 @@ VIEWS.home = () => {
   const dq = S.drops.queue.length;
   const step = (k, name, sub) => {
     const d = p[k] === dkey();
-    return `<button class="task" onclick="openLesson(${L.n},'${k}')"><div class="dot ${d ? 'done' : ''}">${d ? ICO.check : ''}</div><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:900;${d ? 'text-decoration:line-through;color:var(--mut)' : ''}">${name}</div><div style="font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sub)}</div></div></button>`;
+    return `<button class="task" onclick="openLesson(${L.n},'${k}')"><span style="position:relative;flex:none;display:flex">${ic({ A: 'mask', B: 'shooting', C: 'happi' }[k], 34, d ? 'opacity:.55' : '')}${d ? `<span class="dot done" style="position:absolute;right:-4px;bottom:-4px;width:18px;height:18px">${ICO.check.replace('width="14" height="14"', 'width="10" height="10"')}</span>` : ''}</span><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:900;${d ? 'text-decoration:line-through;color:var(--mut)' : ''}">${name}</div><div style="font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sub)}</div></div></button>`;
   };
   const cells = LES.map(l => {
     const ld = lessonDone(l.n), a = daysAgo(ld);
@@ -155,18 +205,18 @@ VIEWS.home = () => {
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
         ${step('A', 'A · 会話劇場', L.kaiwaTitle)}
         ${step('B', 'B · 文型スロット', L.title)}
-        ${step('C', 'C · 日本の一日', (L.errands.length * 2) + ' errands')}
+        ${step('C', 'C · 日本の一日', (L.errands.length * 2) + tr(' errands', ' việc cần làm'))}
       </div>
     </div>
   </div>
   <div class="pad" style="display:flex;gap:12px;margin-top:12px">
-    <button class="mini" style="background:var(--but)" onclick="go('drops')"><div style="font-size:12px;font-weight:900;color:var(--butd)">屋台ドロップ</div><div class="big">${dq}</div><div style="font-size:12px;font-weight:700;color:var(--butd)">${dq ? 'new drops' : 'next at ' + nextDropTime()}</div><div class="stk">${ST.goldfish(44)}</div></button>
-    <button class="mini" style="background:var(--mint)" onclick="go('jar')"><div style="font-size:12px;font-weight:900;color:var(--mintd)">まちがい瓶</div><div class="big">${due}</div><div style="font-size:12px;font-weight:700;color:var(--mintd)">${due ? 'to review today' : S.jar.length + ' in the jar'}</div><div class="stk">${ST.kakigori(38)}</div></button>
+    <button class="mini" style="background:var(--but)" onclick="go('drops')"><div style="font-size:12px;font-weight:900;color:var(--butd)">屋台ドロップ</div><div class="big">${dq}</div><div style="font-size:12px;font-weight:700;color:var(--butd)">${dq ? tr('new drops', 'món mới') : tr('next at ', 'lần tới ') + nextDropTime()}</div><div class="stk">${ic('takoyaki', 50)}</div></button>
+    <button class="mini" style="background:var(--mint)" onclick="go('jar')"><div style="font-size:12px;font-weight:900;color:var(--mintd)">まちがい瓶</div><div class="big">${due}</div><div style="font-size:12px;font-weight:700;color:var(--mintd)">${due ? tr('to review today', 'cần ôn hôm nay') : S.jar.length + tr(' in the jar', ' trong bình')}</div><div class="stk">${ic('goldfish', 50)}</div></button>
   </div>
   <div class="card" style="margin:12px 20px 0;padding:12px 14px">
     <div class="between" style="margin-bottom:8px"><div style="font-size:14px;font-weight:900">みんなの日本語 II · 30→50</div><div style="font-size:12px;font-weight:700;color:var(--rosed)">連続 ${S.streak.last === dkey() || S.streak.last === addDays(-1) ? S.streak.count : 0}日 🔥</div></div>
     <div class="grid7">${cells}</div>
-    <div class="row" style="gap:12px;margin-top:8px;font-size:11px;color:var(--mut)"><span><b style="color:var(--mintd)">●</b> fresh</span><span><b style="color:var(--butd)">●</b> fading</span><span><b style="color:var(--rose)">●</b> today</span><span>tap any lesson</span></div>
+    <div class="row" style="gap:12px;margin-top:8px;font-size:11px;color:var(--mut)"><span><b style="color:var(--mintd)">●</b> ${tr('fresh', 'còn nhớ')}</span><span><b style="color:var(--butd)">●</b> ${tr('fading', 'sắp quên')}</span><span><b style="color:var(--rose)">●</b> ${tr('today', 'hôm nay')}</span><span>${tr('tap any lesson', 'chạm bài bất kỳ')}</span></div>
   </div>
   <div style="height:10px"></div>`;
 };
@@ -210,24 +260,24 @@ VIEWS.lesson = () => {
 };
 const jpOnly = t => String(t).replace(/\([^)]*\)|（[^）]*）/g, '').replace(/[A-Za-z"'][^\u3040-\u30ff\u3400-\u9fff]*/g, '').trim();
 function gramCards(L) {
-  return (L.g2 || []).map(g => `<div class="gp">
-    <div class="gpat">${esc(g.p)}</div>
-    ${g.m ? `<div class="gmean">${esc(g.m)}</div>` : ''}
-    ${g.ex.length ? `<div class="gexs">${g.ex.map(e => `<div class="gex"><span>${esc(e)}</span>${jpOnly(e) ? sayBtn(jpOnly(e)) : ''}</div>`).join('')}</div>` : ''}
-    ${g.note ? `<div class="gnote">${esc(g.note.replace(/^\((.*)\)\.?$/, "$1"))}</div>` : ''}
-  </div>`).join('');
+  return (L.g2 || []).map(g => { const p = VI() ? g.pv || g.p : g.p, m = VI() ? g.mv ?? g.m : g.m, n = VI() ? g.nv ?? g.note : g.note; return `<div class="gp">
+    <div class="gpat">${esc(p)}</div>
+    ${m ? `<div class="gmean">${esc(m)}</div>` : ''}
+    ${g.ex.length ? `<div class="gexs">${g.ex.map(e => `<div class="gex"><span>${jp(e)}</span>${jpOnly(e) ? sayBtn(jpOnly(e)) : ''}</div>`).join('')}</div>` : ''}
+    ${n ? `<div class="gnote">${jp(n.replace(/^\((.*)\)\.?$/, "$1"))}</div>` : ''}
+  </div>`; }).join('');
 }
 function overview(L) {
   return `<div class="pad">
     <div class="card" style="overflow:hidden"><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation illustration" style="max-height:220px;object-fit:contain"><div style="padding:10px 14px;background:var(--pink);font-weight:900">${esc(L.kaiwaTitle)}</div></div>
     <div class="row" style="gap:8px;margin-top:12px"><button class="btn" style="flex:1" onclick="openLesson(${L.n},'A')">A 会話</button><button class="btn soft" style="flex:1" onclick="openLesson(${L.n},'B')">B 文型</button><button class="btn mintb" style="flex:1" onclick="openLesson(${L.n},'C')">C 一日</button></div>
-    <div class="lbl">GRAMMAR</div>
+    <div class="lbl">${tr('GRAMMAR', 'NGỮ PHÁP')}</div>
     ${gramCards(L)}
     <div class="lbl">文型</div>
-    <div class="card" style="padding:4px 14px">${L.bunkei.map(b => `<div class="between" style="padding:8px 0"><div style="font-size:15px">${esc(b)}</div>${sayBtn(b)}</div>`).join('')}</div>
-    <div class="lbl">WORDS · tap to hear</div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px">${L.vocab.map(v => `<button class="chip pink" data-say="${esc(v.r || v.w)}" onclick="sayIt(this)">${esc(v.w)}${v.r ? ` <span style="font-weight:500;margin-left:4px">${esc(v.r)}</span>` : ''} · <span style="font-weight:500;margin-left:4px">${esc(v.e)}</span></button>`).join('')}</div>
-    <div class="row" style="margin-top:14px"><button class="btn ghost sm" onclick="S.today={date:dkey(),n:${L.n}};save();go('home')">Make this today's lesson</button><button class="btn ghost sm" onclick="askAbout(${L.n})">Ask Hachi</button></div>
+    <div class="card" style="padding:4px 14px">${L.bunkei.map(b => `<div class="between" style="padding:8px 0"><div style="font-size:16px;line-height:1.6">${jp(b)}</div>${sayBtn(b)}</div>`).join('')}</div>
+    <div class="lbl">${tr('WORDS · tap for details', 'TỪ VỰNG · chạm để xem')}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${L.vocab.map(v => `<button class="vrow" onclick="openWord(${esc(JSON.stringify(v.w))})"><span style="font-size:17px;font-weight:900">${esc(v.w)}</span>${v.r ? `<span style="color:var(--rosed);font-size:13px">${esc(v.r)}</span>` : ''}<span style="font-size:11px;color:var(--lavd);font-weight:900;letter-spacing:.03em">${esc(hvOf(v.w).toUpperCase().replace(/\?/g, '').trim())}</span><span style="flex:1;text-align:right;font-size:13px;color:var(--mut)">${esc(VI() ? v.vi : v.e)}</span></button>`).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn ghost sm" onclick="S.today={date:dkey(),n:${L.n}};save();go('home')">${tr("Make this today's lesson", 'Chọn làm bài hôm nay')}</button><button class="btn ghost sm" onclick="askAbout(${L.n})">${tr('Ask Hachi', 'Hỏi Hachi')}</button></div>
   </div>`;
 }
 
@@ -251,19 +301,19 @@ function viewRun(L) {
   let chat = '';
   for (let k = 0; k < Math.min(R.i, R.lines.length); k++) {
     const l = R.lines[k], mine = l.s === R.role;
-    chat += `<div class="msg ${mine ? 'me' : ''}">${mine ? '' : avatar(l.s)}<div class="bubble" onclick="say(${JSON.stringify(l.t).replace(/"/g, '&quot;')})">${esc(l.t)}</div></div>`;
+    chat += `<div class="msg ${mine ? 'me' : ''}">${mine ? '' : avatar(l.s)}<div class="bubble" onclick="say(${JSON.stringify(l.t).replace(/"/g, '&quot;')})">${jp(l.t)}</div></div>`;
   }
   let cur = '';
   if (R.i < R.lines.length) {
     const l = R.lines[R.i], mine = l.s === R.role;
     if (!mine) {
-      cur = `<div class="msg">${avatar(l.s)}<div class="bubble">${esc(l.t)}</div></div>
+      cur = `<div class="msg">${avatar(l.s)}<div class="bubble">${jp(l.t)}</div></div>
       <div class="row" style="justify-content:center;gap:10px;margin-top:6px"><button class="btn ghost sm" onclick="say(RUN.lines[RUN.i].t)">${ICO.play} Again</button><button class="btn sm" onclick="runNext()">Next →</button></div>`;
     } else {
       const grams = (byN(R.n).g2 || []).map(g => g.p).filter(x => x && x.length < 26).slice(0, 3);
-      cur = `<div class="msg me"><div class="bubble blank">${R.shown ? esc(l.t) : (R.heard ? esc(R.heard) : `<span class="hand" style="color:var(--rosed)">${hintFor(l.t)}</span>`)}</div></div>
-      ${R.score != null ? `<div class="fb ${R.score >= .6 ? 'good' : 'bad'}">${R.score >= .8 ? 'すごい！ Spot on.' : R.score >= .6 ? 'Close enough — nice.' : 'Not quite — compare with the line.'} <b>${Math.round(R.score * 100)}%</b>${R.shown ? '' : ''}<div style="margin-top:4px">${esc(l.t)}</div></div>` : ''}
-      <div style="font-size:12px;color:var(--mut);text-align:right;margin-top:4px">Your line — say it out loud${grams.length ? ' · ' + grams.map(esc).join(' · ') : ''}</div>
+      cur = `<div class="msg me"><div class="bubble blank">${R.shown ? jp(l.t) : (R.heard ? esc(R.heard) : `<span class="hand" style="color:var(--rosed)">${hintFor(l.t)}</span>`)}</div></div>
+      ${R.score != null ? `<div class="fb ${R.score >= .6 ? 'good' : 'bad'}">${R.score >= .8 ? tr('すごい！ Spot on.', 'すごい！ Chuẩn luôn.') : R.score >= .6 ? tr('Close enough — nice.', 'Gần đúng rồi — tốt lắm.') : tr('Not quite — compare with the line.', 'Chưa đúng lắm — so với câu gốc nhé.')} <b>${Math.round(R.score * 100)}%</b>${R.shown ? '' : ''}<div style="margin-top:4px">${jp(l.t)}</div></div>` : ''}
+      <div style="font-size:12px;color:var(--mut);text-align:right;margin-top:4px">${tr('Your line — say it out loud', 'Lượt của bạn — nói to lên')}${grams.length ? ' · ' + grams.map(esc).join(' · ') : ''}</div>
       <div class="row" style="justify-content:center;gap:14px;margin-top:14px">
         <button class="btn ghost sm" onclick="RUN.shown=true;say(RUN.lines[RUN.i].t);render()">Show</button>
         ${micBtn('runListen(this)')}
@@ -324,12 +374,12 @@ function viewB(L) {
     <div style="border-radius:22px;background:var(--but);overflow:hidden;box-shadow:0 4px 14px rgba(154,116,16,.15)">${SCAL('#F7DE7E')}
       <div style="padding:6px 12px 12px">
         <div style="font-size:12px;font-weight:900;color:var(--butd)">PATTERN · 例</div>
-        <div style="font-size:14px;line-height:1.6;margin-top:4px">${d.cue ? esc(d.cue) + ' <b style="color:var(--rosed)">→</b> ' : ''}<span class="hand" style="font-size:15px">${esc(d.ans)}</span> ${sayBtn(d.ans)}</div>
-        <div class="reel spin" style="margin-top:10px" id="reel"><div class="ghost">${esc(others[0] || '')}</div><div class="win">${esc(it.cue)}</div><div class="ghost">${esc(others[1] || '')}</div></div>
+        <div style="font-size:15px;line-height:1.7;margin-top:4px">${d.cue ? jp(d.cue) + ' <b style="color:var(--rosed)">→</b> ' : ''}<span class="hand" style="font-size:16px">${jp(d.ans)}</span> ${sayBtn(d.ans)}</div>
+        <div class="reel spin" style="margin-top:10px" id="reel"><div class="ghost">${esc(others[0] || '')}</div><div class="win">${jp(it.cue)}</div><div class="ghost">${esc(others[1] || '')}</div></div>
       </div></div>
-    <textarea class="inp" id="bans" rows="2" placeholder="Say it (mic) or type it…" style="margin-top:12px" oninput="BS.ans=this.value">${esc(B.ans)}</textarea>
+    <textarea class="inp" id="bans" rows="2" placeholder="${tr('Say it (mic) or type it…', 'Nói (mic) hoặc gõ câu trả lời…')}" style="margin-top:12px" oninput="BS.ans=this.value">${esc(B.ans)}</textarea>
     ${B.err ? `<div class="fb bad">${esc(B.err)}<div style="margin-top:6px">Compare with the pattern above, then rate yourself:</div><div class="row" style="margin-top:8px"><button class="btn mintb sm" onclick="bNext(true)">I had it</button><button class="btn soft sm" onclick="bNext(false)">Jar it</button></div></div>` : ''}
-    ${B.fb ? `<div class="fb ${B.fb.ok ? 'good' : 'bad'}"><b>${B.fb.ok ? 'そのとおり！' : 'Almost —'}</b> <span style="font-size:16px">${esc(B.fb.model)}</span> ${sayBtn(B.fb.model)}<div class="kana">${esc(B.fb.kana || '')}</div><div class="en">${esc(B.fb.english || '')}</div><ul>${(B.fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    ${B.fb ? `<div class="fb ${B.fb.ok ? 'good' : 'bad'}"><b>${B.fb.ok ? 'そのとおり！' : 'Almost —'}</b> <span style="font-size:16px">${jp(B.fb.model)}</span> ${sayBtn(B.fb.model)}<div class="kana">${esc(B.fb.kana || '')}</div><div class="en">${esc(B.fb.english || '')}</div><ul>${(B.fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
     <div class="between" style="margin-top:14px">
       <div class="row" style="gap:2px">${ST.goldfish(38)}</div>
       ${micBtn('bListen(this)')}
@@ -365,9 +415,9 @@ function viewC(L) {
     <div class="between"><div class="row" style="gap:6px">${ST.torii(26)}<div style="font-size:18px;font-weight:900">きょうの用事</div></div><div class="hand" style="font-size:13px;color:var(--rosed);background:var(--pink);padding:3px 10px;border-radius:8px">${days[new Date().getDay()]}曜日 · 東京</div></div>
     ${list.map(e => { const d = p.cdone.includes(e.key); const first = L.errands[e.ei].lines[0]; return `<button class="errand" onclick="openErrand(${L.n},${e.ei},${e.si})">
       <div style="flex:none;width:22px;padding-top:2px">${d ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2F7D60" stroke-width="3" stroke-linecap="round"><path d="M4 13l5 5 11-12"/></svg>' : '<div style="width:18px;height:18px;border-radius:5px;border:2px solid var(--lav)"></div>'}</div>
-      <div style="flex:1;min-width:0"><div class="hand" style="font-size:15px;${d ? 'text-decoration:line-through;color:var(--mut)' : ''}">${esc(S.cache['t' + L.n + '.' + e.key] || e.sub)}</div><div style="font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(first ? first.t : '')}</div></div>
+      <div style="flex:1;min-width:0"><div class="hand" style="font-size:15px;${d ? 'text-decoration:line-through;color:var(--mut)' : ''}">${jp(S.cache['t' + L.n + '.' + e.key] || e.sub)}</div><div style="font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(first ? first.t : '')}</div></div>
       <span class="chip pink" style="font-size:11px;padding:3px 8px">L${L.n}</span></button>`; }).join('')}
-    <div style="font-size:12px;color:var(--mut);padding:10px 0 4px">Do any two to tick off C. You play A; Hachi swaps today's details into the book dialogue.</div>
+    <div style="font-size:12px;color:var(--mut);padding:10px 0 4px">${tr("Do any two to tick off C. You play A; Hachi swaps today's details into the book dialogue.", 'Làm hai việc bất kỳ là xong C. Bạn đóng vai A; Hachi thay chi tiết hôm nay vào hội thoại trong sách.')}</div>
   </div>
   <div class="pad" style="display:flex;gap:12px;margin-top:12px">
     <div style="flex:1;border-radius:20px;background:var(--lavt);padding:10px 12px"><div style="font-size:12px;font-weight:900;color:var(--lavd)">きょうの気分</div><div style="display:flex;gap:8px;margin-top:6px;font-size:22px">${['😊', '😐', '😵‍💫'].map((m, i) => `<button style="border:none;background:none;font-size:22px;opacity:${(p.mood ?? -1) === i ? 1 : .35}" onclick="P(${L.n}).mood=${i};save();render()">${m}</button>`).join('')}</div></div>
@@ -405,7 +455,7 @@ VIEWS.remix = () => {
   return `<div class="top">${backBtn(`go('lesson',{n:${R.n},step:'A'})`)}<h2>第${R.n}課 · リミックス</h2><div class="badge">Live</div></div>
   <div class="pad"><div class="row" style="flex-wrap:wrap;gap:6px">${['My flat in Singapore', 'Office', 'Preschool pickup', 'Hawker centre'].map(s => `<button class="chip ${s === R.setting ? 'on' : ''}" onclick="RX.setting='${s}';RX.msgs=[];render();rxSend(true)">${s}</button>`).join('')}</div>
   <div class="card" style="padding:10px 14px;margin-top:10px;font-size:13px;line-height:1.55">${esc(R.partner)} drops into your day. Answer using <b>${esc(L.title)}</b>.</div>
-  <div style="margin-top:12px">${R.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg">${avatar(R.partner)}<div><div class="bubble" onclick="say(${JSON.stringify(m.text).replace(/"/g, '&quot;')})">${esc(m.text)}</div>${m.english ? `<div class="en">${esc(m.english)}</div>` : ''}${m.tip ? `<div class="fb good" style="margin-top:6px">${ST.hachi(20)} ${esc(m.tip)}</div>` : ''}</div></div>`).join('')}
+  <div style="margin-top:12px">${R.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg">${avatar(R.partner)}<div><div class="bubble" onclick="say(${JSON.stringify(m.text).replace(/"/g, '&quot;')})">${jp(m.text)}</div>${m.english ? `<div class="en">${esc(m.english)}</div>` : ''}${m.tip ? `<div class="fb good" style="margin-top:6px">${ST.hachi(20)} ${esc(m.tip)}</div>` : ''}</div></div>`).join('')}
   ${R.busy ? '<div style="text-align:center"><span class="spinner"></span></div>' : ''}${R.err ? `<div class="fb bad">${esc(R.err)}</div>` : ''}</div>
   <textarea class="inp" id="rxin" rows="2" placeholder="Reply in Japanese…" oninput="RX.input=this.value">${esc(R.input)}</textarea>
   <div class="between" style="margin-top:12px"><span style="width:80px"></span>${micBtn('rxListen(this)')}<button class="btn sm" onclick="rxSend()">Send</button></div></div>`;
@@ -437,6 +487,11 @@ function genDrop(seed) {
   if (f === 'line') { const ls = L.kaiwa.filter((l, k) => k > 0 && l.t.length > 6); const k = L.kaiwa.indexOf(pick(ls)); return { id, type: f, n: L.n, prev: L.kaiwa[k - 1], cur: L.kaiwa[k] }; }
   const d = pick(L.drills.filter(x => x.items.length)); return { id, type: 'drill', n: L.n, cue: pick(d.items), ex: d };
 }
+function gramText(d) {
+  const L = byN(d.n), i = L.grammar.indexOf(d.g), g = L.g2 && L.g2[i];
+  if (!g) return d.g;
+  return VI() ? `${g.pv || g.p} — ${g.mv || g.m}` : `${g.p} — ${g.m}`;
+}
 function makeDrops(force) {
   const now = Date.now(), last = S.drops.last || now;
   let added = 0;
@@ -457,16 +512,17 @@ function dropCard(d) {
   let body = '';
   const inputRow = (ph) => `<textarea class="inp" rows="2" placeholder="${ph}" oninput="DS['${d.id}'].ans=this.value" id="in_${d.id}">${esc(st.ans)}</textarea>
     <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="chip" onclick="dListen('${d.id}')">🎤 Speak</button><button class="btn sm soft" onclick="dCheck('${d.id}')" ${st.busy ? 'disabled' : ''}>${st.busy ? '<span class="spinner"></span>' : 'Check'}</button></div>`;
-  const fb = st.fb ? `<div class="fb ${st.fb.ok ? 'good' : 'bad'}"><b>${st.fb.ok ? 'いいね！' : 'Try this:'}</b> ${esc(st.fb.corrected || st.fb.model || '')} ${sayBtn(st.fb.corrected || st.fb.model || '')}<div class="kana">${esc(st.fb.kana || '')}</div><div class="en">${esc(st.fb.english || '')}</div><ul>${(st.fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : st.err ? `<div class="fb bad">${esc(st.err)}</div>` : '';
-  if (d.type === 'word') body = `<div class="between"><div style="font-size:30px;font-weight:900">${esc(d.w)}</div>${sayBtn(d.r || d.w)}</div>${st.open ? `<div style="font-size:15px">${esc(d.r)} · ${esc(d.e)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Knew it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<div style="font-size:13px;color:var(--mut)">Say what it means, then flip.</div><button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;say('${esc(d.r || d.w)}');render()">Flip</button>`}`;
-  if (d.type === 'reibun') body = `<div style="font-size:16px;line-height:1.6">${esc(d.q)} ${sayBtn(d.q)}</div><div style="font-size:13px;color:var(--mut);margin-top:4px">How does the reply go? Say it, then reveal.</div>${st.open ? `<div class="fb good">${esc(d.a)} ${sayBtn(d.a)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
+  const fb = st.fb ? `<div class="fb ${st.fb.ok ? 'good' : 'bad'}"><b>${st.fb.ok ? 'いいね！' : tr('Try this:', 'Thử thế này:')}</b> ${jp(st.fb.corrected || st.fb.model || '')} ${sayBtn(st.fb.corrected || st.fb.model || '')}<div class="kana">${esc(st.fb.kana || '')}</div><div class="en">${esc(st.fb.english || '')}</div><ul>${(st.fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : st.err ? `<div class="fb bad">${esc(st.err)}</div>` : '';
+  if (d.type === 'word') body = `<div class="between"><div style="font-size:30px;font-weight:900">${jp(d.w)}</div>${sayBtn(d.r || d.w)}</div>${st.open ? `<div style="font-size:15px">${esc(d.r)} · ${esc(VI() && VOC[d.w] ? VOC[d.w].vi : d.e)}</div><div style="font-size:12px;color:var(--lavd);font-weight:900;margin-top:2px">${esc(hvOf(d.w).toUpperCase())}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Knew it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<div style="font-size:13px;color:var(--mut)">${tr('Say what it means, then flip.', 'Nói nghĩa của từ rồi lật thẻ.')}</div><button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;say('${esc(d.r || d.w)}');render()">Flip</button>`}`;
+  if (d.type === 'reibun') body = `<div style="font-size:16px;line-height:1.6">${jp(d.q)} ${sayBtn(d.q)}</div><div style="font-size:13px;color:var(--mut);margin-top:4px">${tr('How does the reply go? Say it, then reveal.', 'Câu đáp là gì? Nói ra rồi xem đáp án.')}</div>${st.open ? `<div class="fb good">${jp(d.a)} ${sayBtn(d.a)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
   if (d.type === 'picture') body = `<img class="picimg" src="${d.img}" alt="Scene from lesson ${d.n}" style="max-height:200px;object-fit:contain"><div style="font-size:13px;margin:8px 0">${esc(d.task)}</div>${inputRow('この絵では…')}${fb}`;
-  if (d.type === 'pattern') body = `<div style="font-size:14px;line-height:1.55">${esc(d.g)}</div><div style="font-size:13px;color:var(--mut);margin:6px 0 8px">Make your own sentence — about your life in Singapore.</div>${inputRow('わたしは…')}${fb}`;
-  if (d.type === 'line') body = `<div class="msg">${avatar(d.prev.s)}<div class="bubble">${esc(d.prev.t)}</div></div><div style="font-size:13px;color:var(--mut)">What does <b>${esc(d.cur.s)}</b> say next? <span class="hand">${esc(d.cur.t.slice(0, 2))}…</span></div>${st.open ? `<div class="fb good">${esc(d.cur.t)} ${sayBtn(d.cur.t)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
-  if (d.type === 'drill') body = `<div style="font-size:13px;color:var(--mut)">例 ${esc(d.ex.cue)} → <span class="hand">${esc(d.ex.ans)}</span></div><div class="reel" style="margin:8px 0"><div class="win">${esc(d.cue)}</div></div>${inputRow('Follow the pattern…')}${fb}`;
-  if (d.type === 'snap') body = `<div style="font-size:16px;line-height:1.6">${esc(d.prompt)}</div><div style="font-size:12px;color:var(--mut)">${esc(d.hint || '')}</div>${st.open ? `<div class="fb good">${esc(d.answer)}<div class="en">${esc(d.why || '')}</div></div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
+  if (d.type === 'pattern') body = `<div style="font-size:14px;line-height:1.55">${esc(gramText(d))}</div><div style="font-size:13px;color:var(--mut);margin:6px 0 8px">${tr('Make your own sentence — about your life in Singapore.', 'Tự đặt câu — về cuộc sống của bạn ở Singapore.')}</div>${inputRow('わたしは…')}${fb}`;
+  if (d.type === 'line') body = `<div class="msg">${avatar(d.prev.s)}<div class="bubble">${jp(d.prev.t)}</div></div><div style="font-size:13px;color:var(--mut)">What does <b>${esc(d.cur.s)}</b> say next? <span class="hand">${esc(d.cur.t.slice(0, 2))}…</span></div>${st.open ? `<div class="fb good">${jp(d.cur.t)} ${sayBtn(d.cur.t)}</div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
+  if (d.type === 'drill') body = `<div style="font-size:13px;color:var(--mut)">例 ${jp(d.ex.cue)} → <span class="hand">${jp(d.ex.ans)}</span></div><div class="reel" style="margin:8px 0"><div class="win">${jp(d.cue)}</div></div>${inputRow('Follow the pattern…')}${fb}`;
+  if (d.type === 'snap') body = `<div style="font-size:16px;line-height:1.6">${jp(d.prompt)}</div><div style="font-size:12px;color:var(--mut)">${esc(d.hint || '')}</div>${st.open ? `<div class="fb good">${esc(d.answer)}<div class="en">${esc(d.why || '')}</div></div><div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',true)">Got it</button><button class="btn soft sm" onclick="dDone('${d.id}',false)">Jar it</button></div>` : `<button class="btn sm" style="margin-top:10px" onclick="DS['${d.id}'].open=true;render()">Reveal</button>`}`;
   const after = st.fb || st.err ? `<div class="row" style="margin-top:10px"><button class="btn mintb sm" onclick="dDone('${d.id}',${!!(st.fb && st.fb.ok)})">Done</button></div>` : '';
-  return `<div class="drop"><div class="hd" style="background:${bg};color:${fg}"><span>${lab} · L${d.n || '–'}</span><span class="row" style="gap:4px">${[['😴', -1, 'Too easy'], ['😵', 1, 'Too hard']].map(([e, k, t]) => `<button aria-label="${t}" title="${t}" style="border:none;background:none;font-size:16px" onclick="tune(${k})">${e}</button>`).join('')}</span></div><div class="bd">${body}${after}</div></div>`;
+  const DIC = { word: 'dango', reibun: 'taiyaki', picture: 'cotton', pattern: 'apple', line: 'furin', drill: 'shooting', snap: 'poi' };
+  return `<div class="drop"><div class="hd" style="background:${bg};color:${fg}"><span class="row" style="gap:6px">${ic(DIC[d.type] || 'dango', 26)}${lab} · L${d.n || '–'}</span><span class="row" style="gap:4px">${[['😴', -1, 'Too easy'], ['😵', 1, 'Too hard']].map(([e, k, t]) => `<button aria-label="${t}" title="${t}" style="border:none;background:none;font-size:16px" onclick="tune(${k})">${e}</button>`).join('')}</span></div><div class="bd">${body}${after}</div></div>`;
 }
 let SOLO = null;
 function showDrop(d, solo) { if (solo) { SOLO = d; go('drops', { solo: true }); } }
@@ -474,9 +530,9 @@ VIEWS.drops = () => {
   makeDrops();
   const list = V.solo && SOLO ? [SOLO] : S.drops.queue;
   return `<div class="top">${backBtn()}<h2>屋台ドロップ</h2><div class="badge">${list.length}</div></div>
-  <div class="pad" style="margin-bottom:12px"><div class="card row" style="padding:12px 14px;background:var(--but)">${ST.hachi(40)}<div style="font-size:13px;line-height:1.5">Little lessons from Hachi arrive at <b>${S.settings.times.join(' · ')}</b>, mixed from lessons 30–50 — a different kind each time.</div></div></div>
-  ${list.map(dropCard).join('') || `<div class="pad" style="text-align:center;color:var(--mut);margin:24px 0">${ST.lantern(36)}<div style="margin-top:8px">All caught up. Next drop at ${nextDropTime()}.</div></div>`}
-  <div class="pad row" style="justify-content:center;gap:8px;flex-wrap:wrap"><button class="btn soft sm" onclick="makeDrops(true);V.solo=false;render()">One more now</button><button class="btn ghost sm" onclick="$('#snap').click()">📷 Snap a page</button><input type="file" id="snap" accept="image/*" class="hide" onchange="snapPage(this)"></div>`;
+  <div class="pad" style="margin-bottom:12px"><div class="card row" style="padding:12px 14px;background:var(--but)">${ST.hachi(40)}<div style="font-size:13px;line-height:1.5">${tr('Little lessons from Hachi arrive at', 'Bài học nhỏ từ Hachi đến lúc')} <b>${S.settings.times.join(' · ')}</b>${tr(', mixed from lessons 30–50 — a different kind each time.', ', trộn từ bài 30–50 — mỗi lần một kiểu.')}</div></div></div>
+  ${list.map(dropCard).join('') || `<div class="pad" style="text-align:center;color:var(--mut);margin:24px 0">${ST.lantern(36)}<div style="margin-top:8px">${tr('All caught up. Next drop at', 'Xong hết rồi. Lần tới lúc')} ${nextDropTime()}.</div></div>`}
+  <div class="pad row" style="justify-content:center;gap:8px;flex-wrap:wrap"><button class="btn soft sm" onclick="makeDrops(true);V.solo=false;render()">${tr('One more now', 'Thêm một món')}</button><button class="btn ghost sm" onclick="$('#snap').click()">📷 ${tr('Snap a page', 'Chụp trang sách')}</button><input type="file" id="snap" accept="image/*" class="hide" onchange="snapPage(this)"></div>`;
 };
 function dListen(id) { listen((t, fin) => { DS[id].ans = t; const el = $('#in_' + id); if (el) el.value = t; if (fin) dCheck(id); }); }
 async function dCheck(id) {
@@ -529,14 +585,14 @@ VIEWS.jar = () => {
   const counts = BOX.map((_, b) => S.jar.filter(j => j.box === b).length);
   return `<div class="top">${backBtn()}<h2>まちがい瓶</h2><div class="badge">${due.length} due</div></div>
   <div class="pad">
-    <div class="card row" style="padding:12px 14px;background:var(--mint)">${ST.kakigori(40)}<div style="font-size:13px;line-height:1.5">Every miss lands here and comes back after 1, 3, 7, 14 and 30 days until it sticks.<div style="margin-top:4px;color:var(--mintd);font-weight:700">${counts.map((c, b) => `${['new', '1d', '3d', '1w', '2w', '1m'][b]} ${c}`).join(' · ')}</div></div></div>
+    <div class="card row" style="padding:12px 14px;background:var(--mint)">${ST.kakigori(40)}<div style="font-size:13px;line-height:1.5">${tr('Every miss lands here and comes back after 1, 3, 7, 14 and 30 days until it sticks.', 'Câu nào sai sẽ vào đây và quay lại sau 1, 3, 7, 14, 30 ngày cho đến khi nhớ.')}<div style="margin-top:4px;color:var(--mintd);font-weight:700">${counts.map((c, b) => `${['new', '1d', '3d', '1w', '2w', '1m'][b]} ${c}`).join(' · ')}</div></div></div>
     ${it ? `<div class="card" style="padding:16px;margin-top:14px">
       <div class="between"><span class="chip pink">L${it.n || '–'} · ${esc(it.type)}</span><span style="font-size:12px;color:var(--mut)">${JR.i + 1} / ${JR.list.length}</span></div>
       ${it.ex ? `<div style="font-size:12px;color:var(--mut);margin-top:10px">例 ${esc(it.ex)}</div>` : ''}
-      <div style="font-size:18px;line-height:1.6;margin-top:10px;white-space:pre-line">${esc(it.q)}</div>
-      ${JR.open ? `<div class="fb good" style="font-size:16px">${esc(it.a)} ${sayBtn(String(it.a).split(' · ')[0])}</div><div class="row" style="margin-top:12px"><button class="btn mintb" style="flex:1" onclick="jarRate(true)">Got it</button><button class="btn soft" style="flex:1" onclick="jarRate(false)">Again</button></div>`
-        : `<div style="font-size:13px;color:var(--mut);margin-top:8px">Say the answer out loud, then check.</div><button class="btn" style="width:100%;margin-top:12px" onclick="JR.open=true;render()">Show</button>`}
-    </div>` : `<div style="text-align:center;margin:30px 0;color:var(--mut)">${ST.goldfish(56)}<div style="margin-top:8px">Nothing due — the jar is resting.</div></div>`}
+      <div style="font-size:18px;line-height:1.6;margin-top:10px;white-space:pre-line">${jp(it.q)}</div>
+      ${JR.open ? `<div class="fb good" style="font-size:16px">${jp(it.a)} ${sayBtn(String(it.a).split(' · ')[0])}</div><div class="row" style="margin-top:12px"><button class="btn mintb" style="flex:1" onclick="jarRate(true)">Got it</button><button class="btn soft" style="flex:1" onclick="jarRate(false)">Again</button></div>`
+        : `<div style="font-size:13px;color:var(--mut);margin-top:8px">${tr('Say the answer out loud, then check.', 'Nói to câu trả lời rồi kiểm tra.')}</div><button class="btn" style="width:100%;margin-top:12px" onclick="JR.open=true;render()">Show</button>`}
+    </div>` : `<div style="text-align:center;margin:30px 0;color:var(--mut)">${ST.goldfish(56)}<div style="margin-top:8px">${tr('Nothing due — the jar is resting.', 'Hôm nay không có gì cần ôn.')}</div></div>`}
   </div>`;
 };
 function jarRate(ok) {
@@ -556,7 +612,7 @@ function askAbout(n) { AK.ctx = n; go('ask'); }
 VIEWS.ask = () => {
   const L = byN(AK.ctx || todaysLesson().n);
   return `<div class="top">${backBtn()}<h2>Ask Hachi</h2><div class="badge">L${L.n}</div></div>
-  <div class="pad"><div class="card row" style="padding:12px 14px">${ST.hachi(44)}<div style="font-size:13px;line-height:1.5">わん！ Ask me anything — grammar, a word, why a sentence works. I answer in ${S.settings.lang === 'vi' ? 'Tiếng Việt' : 'English'}.</div></div>
+  <div class="pad"><div class="card row" style="padding:12px 14px">${ST.hachi(44)}<div style="font-size:13px;line-height:1.5">わん！ ${tr('Ask me anything — grammar, a word, why a sentence works. I answer in English.', 'Hỏi gì cũng được — ngữ pháp, từ vựng, vì sao câu này đúng. Mình trả lời bằng tiếng Việt.')}</div></div>
   <div style="margin-top:12px">${AK.msgs.map(m => m.role === 'me' ? `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>` : `<div class="msg"><div style="flex:none">${ST.hachi(32)}</div><div class="bubble" style="white-space:pre-wrap;max-width:300px">${esc(m.text)}</div></div>`).join('')}${AK.busy ? '<div style="text-align:center"><span class="spinner"></span></div>' : ''}</div>
   ${!AK.msgs.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${[`What's the difference in L${L.n}: ${L.title.split('・')[0]}?`, 'ようです vs そうです vs らしい?', 'When do I use 謙譲語 at work?'].map(q => `<button class="chip" onclick="AK.input=${JSON.stringify(q).replace(/"/g, '&quot;')};askSend()">${esc(q)}</button>`).join('')}</div>` : ''}
   <textarea class="inp" id="akin" rows="2" placeholder="Type your question…" style="margin-top:12px" oninput="AK.input=this.value">${esc(AK.input)}</textarea>
@@ -578,11 +634,11 @@ VIEWS.settings = () => {
   <div class="pad">
     <div class="lbl">PASSCODE (matches APP_PASSCODE on Vercel)</div>
     <input class="inp" type="password" value="${esc(s.pass)}" onchange="S.settings.pass=this.value;save();toast('Saved')">
-    <div class="lbl">HACHI EXPLAINS IN</div>
+    <div class="lbl">${tr('EXPLANATIONS IN', 'NGÔN NGỮ GIẢI THÍCH')}</div>
     <div class="row">${[['en', 'English'], ['vi', 'Tiếng Việt']].map(([k, l]) => `<button class="chip ${s.lang === k ? 'on' : ''}" onclick="S.settings.lang='${k}';save();render()">${l}</button>`).join('')}</div>
     <div class="lbl">LEVEL</div>
     <div class="row">${['Gentle', 'Just right', 'Push me'].map((l, k) => `<button class="chip ${s.diff === k ? 'on' : ''}" onclick="S.settings.diff=${k};save();render()">${l}</button>`).join('')}</div>
-    <div style="font-size:12px;color:var(--mut);margin-top:6px">Changes the hints in A, how many slots B spins, and how Hachi talks. You can also tap 😴 / 😵 on any drop.</div>
+    <div style="font-size:12px;color:var(--mut);margin-top:6px">${tr('Grammar, word meanings and Hachi all switch.', 'Ngữ pháp, nghĩa từ và Hachi đều đổi theo.')} Changes the hints in A, how many slots B spins, and how Hachi talks. You can also tap 😴 / 😵 on any drop.</div>
     <div class="lbl">DROP TIMES</div>
     <div class="row">${s.times.map((t, k) => `<input class="inp" type="time" value="${t}" style="flex:1" onchange="S.settings.times[${k}]=this.value;save()">`).join('')}</div>
     <div class="row" style="margin-top:10px"><button class="chip ${s.remind ? 'on' : ''}" onclick="toggleRemind()">🔔 Remind me at drop times</button></div>

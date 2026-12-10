@@ -14,7 +14,9 @@ Around that:
 
 ## Files
 - `index.html`, `app.js` — the app (progress lives in the browser's local storage; Settings has backup/restore)
-- `lessons.js` — lessons 30–50, built from the Notion transcripts
+- `lessons.js` — lessons 30–50, built from the Notion transcripts (grammar and vocab in English and Vietnamese)
+- `words.js` — every kanji word in the app with its reading, Hán Việt and English meaning (tap any kanji word); Vietnamese meanings for words outside the vocab lists come from Hachi and are cached
+- `img/i/` — festival icons
 - `img/k/` — each lesson's 会話 illustration from the book; `img/p/` — picture drills; `img/banner.jpg` — the home banner
 - `api/ai.js` — every AI feature (check, free sentence, errand rewrite, remix, Ask Hachi, snap)
 
