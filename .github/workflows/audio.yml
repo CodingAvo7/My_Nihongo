@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       voice_id:
-        description: ElevenLabs voice ID (a native Japanese voice from the Voice Library)
+        description: ElevenLabs voice ID (same voice as Nori's Town)
         required: true
         default: rjHMioMSP8BHr6XxrcF8
       voice_id_b:
@@ -14,7 +14,7 @@ on:
       speed:
         description: Speaking speed (0.7 = slowest, 1.0 = normal)
         required: false
-        default: '0.8'
+        default: '0.78'
       only:
         description: Leave empty for everything, or type kaiwa for the dialogues only
         required: false
