@@ -4,6 +4,7 @@ A festival-pastel phone app for keeping Minna no Nihongo II (lessons 30–50) al
 
 - **A · 会話劇場 Kaiwa Stage** — act the lesson's 会話 by voice. You pick your role; the other lines are read out, your lines are hidden behind a hint and checked against what you say. "Remix with Hachi" replays the scene in your life in Singapore with an AI partner.
 - **B · 文型スロット Pattern Slots** — the 練習B drills as slot reels: the book's 例 is the pattern, a cue spins in, you say the transformed sentence and Hachi checks it and explains why (even when it's right).
+- **Story (Truyện)** — one short story per lesson about Linh's family settling into Tokyo, written with that lesson's grammar; play it through with a moving highlight, tap kanji, answer 3 questions that Hachi checks.
 - **C · 日本の一日 A Day in Japan** — the 練習C dialogues become a planner of errands; Hachi swaps the ① ② details into the dialogue and you play it. Includes a "sneaky review" slot from an older lesson.
 
 Around that:

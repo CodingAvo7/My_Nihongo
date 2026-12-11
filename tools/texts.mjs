@@ -20,6 +20,7 @@ for (const L of window.LESSONS) {
   (L.g2 || []).forEach(g => g.ex.forEach(e => add(jpOnly(e))));
   L.vocab.forEach(v => add(v.r || v.w));
   L.errands.forEach(e => e.lines.forEach(l => add(l.t, l.s === 'B' ? 'b' : 'a')));
+  if (L.story) { add(L.story.title); L.story.lines.forEach(x => add(x)); L.story.q.forEach(q => { add(q.q); add(q.a.replace(/（例）/, '')); }); }
 }
 // Readings of every tappable word (the word card's play button says the reading)
 for (const [s, d] of Object.entries(window.WORDS || {})) { add(d.r || s); if (d.lr) add(d.lr); }

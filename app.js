@@ -306,16 +306,17 @@ function defaultRole(L) {
 }
 function stepsBar(n, step) {
   const p = P(n);
-  return `<div class="steps">${['A', 'B', 'C'].map(k => `<span class="${k === step ? 'on' : p[k] === dkey() ? 'done' : ''}" onclick="openLesson(${n},'${k}')">${k}${p[k] === dkey() ? ' ✓' : ''}</span>`).join('')}</div>`;
+  return `<div class="steps">${['A', 'B', 'C', 'S'].map(k => `<span class="${k === step ? 'on' : p[k] === dkey() ? 'done' : ''}" onclick="openLesson(${n},'${k}')">${k === 'S' ? tr('Story', 'Truyện') : k}${p[k] === dkey() ? ' ✓' : ''}</span>`).join('')}</div>`;
 }
 VIEWS.lesson = () => {
   const L = byN(V.n);
-  const titles = { O: `第${L.n}課`, A: `第${L.n}課 · 会話劇場`, B: `第${L.n}課 · 文型スロット`, C: `第${L.n}課 · 日本の一日` };
+  const titles = { O: `第${L.n}課`, A: `第${L.n}課 · 会話劇場`, B: `第${L.n}課 · 文型スロット`, C: `第${L.n}課 · 日本の一日`, S: `第${L.n}課 · ${tr('Story', 'Truyện')}` };
   let body = '';
   if (V.step === 'O') body = overview(L);
   if (V.step === 'A') body = viewRun(L);
   if (V.step === 'B') body = viewB(L);
   if (V.step === 'C') body = V.errand != null ? viewRun(L) : viewC(L);
+  if (V.step === 'S') body = viewStory(L);
   const right = V.step === 'A' && RUN ? `${Math.min(RUN.i + 1, RUN.lines.length)} / ${RUN.lines.length}` : V.step === 'B' && BS ? `${Math.min(BS.i + 1, BS.items.length)} / ${BS.items.length}` : `L${L.n}`;
   return `<div class="top">${backBtn(V.step === 'C' && V.errand != null ? `go('lesson',{n:${L.n},step:'C'})` : "go('home')")}<h2>${titles[V.step]}</h2><div class="badge">${right}</div></div>
   ${V.step !== 'O' ? stepsBar(L.n, V.step) : ''}${body}`;
@@ -333,6 +334,7 @@ function overview(L) {
   return `<div class="pad">
     <div class="card" style="overflow:hidden"><img class="picimg" src="${L.img}" alt="Lesson ${L.n} conversation illustration" style="max-height:220px;object-fit:contain"><div style="padding:10px 14px;background:var(--pink);font-weight:900">${esc(L.kaiwaTitle)}</div></div>
     <div class="row" style="gap:8px;margin-top:12px"><button class="btn" style="flex:1" onclick="openLesson(${L.n},'A')">A 会話</button><button class="btn soft" style="flex:1" onclick="openLesson(${L.n},'B')">B 文型</button><button class="btn mintb" style="flex:1" onclick="openLesson(${L.n},'C')">C 一日</button></div>
+    <button class="btn ghost" style="width:100%;margin-top:10px" onclick="openLesson(${L.n},'S')">📖 ${tr('Story', 'Truyện')}: ${esc(L.story ? L.story.title : '')}</button>
     <div class="lbl">${tr('GRAMMAR', 'NGỮ PHÁP')}</div>
     ${gramCards(L)}
     <div class="lbl">文型</div>
@@ -515,6 +517,7 @@ function viewC(L) {
       <div style="flex:none;width:22px;padding-top:2px">${d ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2F7D60" stroke-width="3" stroke-linecap="round"><path d="M4 13l5 5 11-12"/></svg>' : '<div style="width:18px;height:18px;border-radius:5px;border:2px solid var(--lav)"></div>'}</div>
       <div style="flex:1;min-width:0"><div class="hand" style="font-size:15px;${d ? 'text-decoration:line-through;color:var(--mut)' : ''}">${jp(S.cache['t' + L.n + '.' + e.key] || e.sub)}</div><div style="font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(first ? first.t : '')}</div></div>
       <span class="chip pink" style="font-size:11px;padding:3px 8px">L${L.n}</span></button>`; }).join('')}
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn sm" onclick="openLesson(${L.n},'S')">${tr('Next: Story', 'Tiếp: Truyện')} →</button></div>
     <div style="font-size:12px;color:var(--mut);padding:10px 0 4px">${tr("Do any two to tick off C. You play A; Hachi swaps today's details into the book dialogue.", 'Làm hai việc bất kỳ là xong C. Bạn đóng vai A; Hachi thay chi tiết hôm nay vào hội thoại trong sách.')}</div>
   </div>
   <div class="pad" style="display:flex;gap:12px;margin-top:12px">
@@ -539,6 +542,59 @@ async function openErrand(n, ei, si) {
 function sneaky(n) {
   const L = byN(n), d = pick(L.drills.filter(x => x.items.length)), cue = pick(d.items);
   showDrop({ type: 'drill', n, cue, ex: d, id: 'sneak' + Date.now() }, true);
+}
+
+// ================= STORY (one per lesson: play-through with a moving highlight, tappable kanji, questions)
+let SP = null;
+const STORY_ICON = ['lantern', 'sakura', 'happi', 'uchiwa', 'mask', 'furin', 'goldfish', 'apple', 'takoyaki', 'kakigori', 'dango', 'taiyaki', 'cotton', 'shooting', 'poi', 'stall'];
+function trLine(t) { const c = S.cache[trKey(t)], on = S.settings.autoTr; return `<span class="trx${on ? ' on' : ''}" data-s="${esc(t)}">${c ? esc(c) : on ? '…' : ''}</span>`; }
+function viewStory(L) {
+  const st = L.story; if (!st) return '';
+  if (!SP || SP.n !== L.n) SP = { n: L.n, pi: -1, playing: false, ans: {}, fb: {}, busy: {}, show: {} };
+  const lines = st.lines.map((t, k) => `<span class="sl${k === SP.pi ? ' cur' : ''}" onclick="storyOne(${k})">${jp(t)}${trLine(t)}</span>`).join('');
+  const qs = st.q.map((q, i) => { const fb = SP.fb[i]; return `<div class="card" style="padding:12px 14px;margin-top:10px">
+      <div style="font-size:16px;line-height:1.6"><b style="color:var(--rosed)">Q${i + 1}</b> ${jt(q.q)} ${sayBtn(q.q)}</div>
+      <textarea class="inp" id="sq${i}" rows="2" style="margin-top:8px" placeholder="${tr('Answer in Japanese…', 'Trả lời bằng tiếng Nhật…')}" oninput="SP.ans[${i}]=this.value">${esc(SP.ans[i] || '')}</textarea>
+      <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="chip" onclick="storyListen(${i})">🎤 ${tr('Speak', 'Nói')}</button><button class="chip" onclick="SP.show[${i}]=!SP.show[${i}];render()">${tr('Answer', 'Đáp án')}</button><button class="btn sm soft" ${SP.busy[i] ? 'disabled' : ''} onclick="storyCheck(${i})">${SP.busy[i] ? '<span class="spinner"></span>' : tr('Check', 'Kiểm tra')}</button></div>
+      ${SP.show[i] ? `<div class="fb good">${jp(q.a)} ${sayBtn(q.a.replace(/（例）/, ''))}</div>` : ''}
+      ${fb ? `<div class="fb ${fb.ok ? 'good' : 'bad'}"><b>${fb.ok ? 'いいね！' : tr('Try this:', 'Thử thế này:')}</b> ${jp(fb.corrected || '')}<ul>${(fb.why || []).map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    </div>`; }).join('');
+  return `<div class="pad">
+    <div class="card" style="overflow:hidden"><div style="background:var(--but);padding:12px 14px" class="row">${ic(STORY_ICON[L.n % STORY_ICON.length], 46)}<div><div style="font-size:19px;font-weight:900">${jp(st.title)}</div><div style="font-size:13px;color:var(--butd)">${esc(st.vi || '')}</div></div></div>
+      <div class="story">${lines}</div></div>
+    <div class="row" style="justify-content:center;gap:10px;margin-top:12px"><span id="sctl">${storyBtn()}</span></div>
+    <div style="font-size:12px;color:var(--mut);text-align:center;margin-top:6px">${tr('Tap a sentence to hear it · tap a kanji word for its meaning', 'Chạm câu để nghe · chạm chữ Hán để xem nghĩa')}</div>
+    <div class="lbl" style="margin-top:18px">${tr('QUESTIONS', 'CÂU HỎI')}</div>${qs}
+  </div>`;
+}
+function storyBtn() {
+  return SP && SP.playing ? `<button class="btn ghost" onclick="SP.playing=false;stopAudio();storyUI()">⏸ ${tr('Pause', 'Dừng')}</button>`
+    : `<button class="btn" onclick="storyPlay(SP.pi >= 0 && SP.pi < byN(SP.n).story.lines.length - 1 ? SP.pi : 0)">▶ ${tr('Listen to the story', 'Nghe cả truyện')}</button>`;
+}
+function storyUI(scroll) {
+  document.querySelectorAll('.story .sl').forEach((e, k) => e.classList.toggle('cur', k === SP.pi));
+  const c = $('#sctl'); if (c) c.innerHTML = storyBtn();
+  if (scroll && SP.pi >= 0) { const el = document.querySelectorAll('.story .sl')[SP.pi]; if (el) { const r = el.getBoundingClientRect(); if (r.top < 70 || r.bottom > window.innerHeight - 100) window.scrollBy({ top: r.top - window.innerHeight * 0.35, behavior: 'smooth' }); } }
+}
+function storyOne(k) { SP.playing = false; SP.pi = k; storyUI(); say(byN(SP.n).story.lines[k]); }
+function storyPlay(i) {
+  const sp = SP, L = byN(sp.n); sp.playing = true;
+  const step = k => {
+    if (SP !== sp || !sp.playing || V.name !== 'lesson' || V.step !== 'S') return;
+    if (k >= L.story.lines.length) { sp.playing = false; sp.pi = -1; storyUI(); markStep(L.n, 'S'); return; }
+    sp.pi = k; storyUI(true);
+    say(L.story.lines[k], () => setTimeout(() => step(k + 1), 300));
+  };
+  step(i);
+}
+function storyListen(i) { listen((t, fin) => { SP.ans[i] = t; const el = $('#sq' + i); if (el) el.value = t; if (fin) storyCheck(i); }); }
+async function storyCheck(i) {
+  const L = byN(SP.n), q = L.story.q[i];
+  if (!(SP.ans[i] || '').trim()) { toast(tr('Say or type your answer first', 'Hãy nói hoặc gõ câu trả lời trước')); return; }
+  SP.busy[i] = true; render();
+  try { SP.fb[i] = await api('free', { task: `Answer this question about a short story (${L.story.lines.join(' ')}): ${q.q} — model answer: ${q.a}`, grammar: L.grammar.join(' / '), answer: SP.ans[i] }); if (SP.fb[i].ok) markStep(L.n, 'S'); else jarAdd({ type: 'story', n: L.n, q: q.q, a: q.a }); }
+  catch (e) { toast(e.message); }
+  SP.busy[i] = false; render();
 }
 
 // ================= REMIX (AI role-play in Singapore)
